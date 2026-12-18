@@ -52,6 +52,23 @@ review; maintainers must verify the underlying agreement evidence.
 6. Reassess signature-record visibility before changing repository visibility.
    This setup does not itself authorize publication or external access.
 
+## Actions policy for public repositories
+
+GitHub's [default policy for public repositories](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target)
+can block the CLA workflow before the `cla` job starts. The required check
+then stays pending even for contributors who have already signed.
+
+In the repository's [Actions policies](https://docs.github.com/en/actions/how-tos/administer/control-workflow-execution),
+keep an active event policy scoped to **`.github/workflows/cla.yml` only**.
+Allow both `pull_request_target` for PR checks and `issue_comment` for
+signatures and rechecks. Review this policy if the workflow moves or changes.
+The job uses a write token to record signatures. Keep the action pinned and
+never check out or execute code from the PR in this job.
+
+To verify the policy, open a PR from a known signer and check that `cla`
+runs on its head commit. A startup failure calls for checking the Actions
+annotations before asking the contributor to sign again.
+
 ## Acceptance checks
 
 Use a willing contributor's real agreement, never a fabricated test signature.
