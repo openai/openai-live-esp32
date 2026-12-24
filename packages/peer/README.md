@@ -100,6 +100,8 @@ discarded through their end marker so their tails cannot become new messages.
 The adapter can allocate up to 320 KiB for partial messages across five channels,
 in addition to usrsctp/DTLS buffers. Remote audio source selection comes from SDP
 or structurally valid authenticated RTP; early RTCP cannot choose that source.
+Receive-only video answers may include a separate SSRC with a CNAME. It
+neither binds audio nor authorizes feedback without SRTCP authentication.
 
 Remote SDP uses CRLF framing and UTF-8 text, with ASCII protocol tokens and ICE
 credentials. Session defaults are overridden by the tagged media section; only

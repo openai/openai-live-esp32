@@ -11,6 +11,7 @@
 #include "wire.h"
 #include <assert.h>
 #include <fcntl.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/select.h>
@@ -852,11 +853,24 @@ static void test_lifecycle(void) {
   memcpy(direction, "a=recvonly", 10);
   char *source = strstr(direction, "a=ssrc:");
   CHECK(source);
+  PeerSdp parsed;
+  CHECK(!peer_sdp_parse(answer, strlen(answer), &parsed) && parsed.video);
+  uint32_t audio_ssrc = parsed.ssrc;
+  CHECK(audio_ssrc != 0);
   char *end = strstr(source, "\r\n");
   CHECK(end);
   memmove(source, end + 2, strlen(end + 2) + 1);
-  PeerSdp parsed;
   CHECK(!peer_sdp_parse(answer, strlen(answer), &parsed) && parsed.video);
+  CHECK(parsed.ssrc == audio_ssrc);
+  char collision[64];
+  snprintf(collision, sizeof(collision),
+           "a=mid:video\r\na=ssrc:%" PRIu32 " cname:duplicate", audio_ssrc);
+  mutate_sdp(answer, "a=mid:video", collision);
+  mutate_sdp(answer, "a=mid:video", "a=mid:video\r\na=ssrc:0 cname:none");
+  mutate_sdp(answer, "a=mid:video", "a=mid:video\r\na=ssrc:1 cname:");
+  mutate_sdp(answer, "a=mid:video", "a=mid:video\r\na=ssrc:1 bogus:value");
+  mutate_sdp(answer, "a=mid:video",
+             "a=mid:video\r\na=ssrc:1 cname:a\r\na=ssrc:2 cname:b");
   mutate_sdp(answer, "BUNDLE audio video data", "BUNDLE audio data video");
   mutate_sdp(answer, "a=recvonly", "a=sendrecv");
   mutate_sdp(answer, "a=mid:video", "a=mid:audio");
