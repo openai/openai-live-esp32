@@ -35,10 +35,11 @@ typedef struct {
   srtp_t outgoing;
   Address target;
 } Media;
-static Media make_media(void) {
+static Media make_media_with_video(MediaCodec video) {
   Media m = {.sender = {.fd = -1}};
   PeerConfiguration c = {.local_address = "127.0.0.1",
                          .audio_codec = CODEC_OPUS,
+                         .video_codec = video,
                          .onaudiotrack = audio};
   m.pc = peer_connection_create(&c);
   CHECK(m.pc);
@@ -61,12 +62,8 @@ static Media make_media(void) {
   delivered = 0;
   return m;
 }
-static void receive_packet(Media *m, uint8_t *p, int size, int rtcp,
-                           int corrupt) {
-  CHECK((rtcp ? srtp_protect_rtcp(m->outgoing, p, &size)
-              : srtp_protect(m->outgoing, p, &size)) == srtp_err_status_ok);
-  if (corrupt)
-    p[size - 1] ^= 1;
+static Media make_media(void) { return make_media_with_video(CODEC_NONE); }
+static void receive_wire(Media *m, uint8_t *p, int size) {
   CHECK(udp_socket_sendto(&m->sender, &m->target, p, size) == size);
   fd_set fds;
   FD_ZERO(&fds);
@@ -75,6 +72,14 @@ static void receive_packet(Media *m, uint8_t *p, int size, int rtcp,
   CHECK(select(m->pc->agent.udp_sockets[0].fd + 1, &fds, NULL, NULL,
                &timeout) == 1);
   CHECK(!peer_connection_loop(m->pc));
+}
+static void receive_packet(Media *m, uint8_t *p, int size, int rtcp,
+                           int corrupt) {
+  CHECK((rtcp ? srtp_protect_rtcp(m->outgoing, p, &size)
+              : srtp_protect(m->outgoing, p, &size)) == srtp_err_status_ok);
+  if (corrupt)
+    p[size - 1] ^= 1;
+  receive_wire(m, p, size);
 }
 static void rtp(uint8_t *p, uint16_t seq, uint32_t ssrc) {
   memset(p, 0, 128);
@@ -157,6 +162,115 @@ static void source_churn(void) {
   rtp(p, 101, 123);
   receive_packet(&m, p, 15, 0, 0);
   CHECK(delivered == 2);
+  close_media(&m);
+}
+static void receiver_report(uint8_t *p, uint32_t reporter, uint32_t target,
+                            uint32_t sequence) {
+  memset(p, 0, 128);
+  p[0] = 0x81;
+  p[1] = 201;
+  wire_put16(p + 2, 7);
+  wire_put32(p + 4, reporter);
+  wire_put32(p + 8, target);
+  wire_put32(p + 12, 0x40ffffff);
+  wire_put32(p + 16, sequence);
+  wire_put32(p + 20, 432);
+}
+static void loss(float fraction, uint32_t total, void *user) {
+  CHECK(fraction == .25f && total == 0);
+  ++*(unsigned *)user;
+}
+static void authenticated_feedback(void) {
+  Media m = make_media();
+  PeerConnection *pc = m.pc;
+  unsigned callbacks = 0;
+  pc->config.user_data = &callbacks;
+  peer_connection_on_receiver_packet_loss(pc, loss);
+  uint32_t target = pc->encoder.ssrc;
+  uint8_t p[128], saved[128];
+  receiver_report(p, 55, target, 1);
+  receive_packet(&m, p, 32, 1, 1);
+  receiver_report(p, 55, target, 1);
+  p[32] = 0x80;
+  p[33] = 201;
+  wire_put16(p + 34, 100);
+  receive_packet(&m, p, 36, 1, 0);
+  for (unsigned i = 1; i < 100; ++i) {
+    receiver_report(p, i, target ^ 1, 1);
+    receive_packet(&m, p, 32, 1, 0);
+    uint32_t roc;
+    CHECK(srtp_get_stream_roc(pc->dtls.srtp_in, i, &roc) ==
+          srtp_err_status_bad_param);
+  }
+  CHECK(!callbacks && !pc->reporter_count && !pc->health.audio.reports);
+  receiver_report(saved, 55, target, UINT32_MAX);
+  int n = 32;
+  CHECK(!srtp_protect_rtcp(m.outgoing, saved, &n));
+  receive_wire(&m, saved, n);
+  PeerConnectionHealth h;
+  peer_connection_get_health(pc, &h);
+  CHECK(callbacks == 1 && !pc->remote.ssrc && h.audio.reports == 1 &&
+        h.audio.highest_sequence == UINT32_MAX && h.audio.jitter == 432 &&
+        h.audio.cumulative_lost == -1 && h.audio.fraction_lost == 64 &&
+        !h.video.reports && h.wifi_queue == PEER_WIFI_DEFAULT);
+  /* Invalid first media on the reporter SSRC cannot erase replay history. */
+  rtp(p, 1, 55);
+  p[0] |= 0x20;
+  p[14] = 0;
+  receive_packet(&m, p, 15, 0, 0);
+  receive_wire(&m, saved, n);
+  CHECK(pc->stats.accepted_rtcp == 1 && !pc->remote.ssrc);
+  receiver_report(p, 55, target, 0);
+  receive_packet(&m, p, 32, 1, 0);
+  receiver_report(p, 55, target, UINT32_MAX);
+  receive_packet(&m, p, 32, 1, 0);
+  CHECK(callbacks == 2 && !pc->health.audio.highest_sequence);
+  for (unsigned i = 1; i <= MAX_REPORTERS; ++i) {
+    receiver_report(p, i, target, i);
+    receive_packet(&m, p, 32, 1, 0);
+  }
+  CHECK(pc->reporter_count == MAX_REPORTERS &&
+        pc->health.audio.highest_sequence == MAX_REPORTERS - 1);
+  rtp(p, 100, 123);
+  receive_packet(&m, p, 15, 0, 0);
+  receiver_report(p, 123, target, 20);
+  receive_packet(&m, p, 32, 1, 0);
+  CHECK(delivered == 1 && pc->remote.ssrc == 123 &&
+        pc->health.audio.highest_sequence == 20);
+  close_media(&m);
+}
+static void bundled_feedback(void) {
+  Media m = make_media_with_video(CODEC_H264);
+  PeerConnection *pc = m.pc;
+  uint8_t p[128] = {0x82, 200, 0, 18};
+  wire_put32(p + 4, 77);
+  wire_put32(p + 28, pc->video->rtp.ssrc);
+  wire_put32(p + 32, 0x81800000);
+  wire_put32(p + 36, 123);
+  wire_put32(p + 52, pc->encoder.ssrc);
+  wire_put32(p + 56, 0x007fffff);
+  wire_put32(p + 60, 456);
+  p[76] = 0xa1;
+  p[77] = 206;
+  wire_put16(p + 78, 3);
+  wire_put32(p + 80, 77);
+  wire_put32(p + 84, pc->video->rtp.ssrc);
+  p[91] = 4;
+  receive_packet(&m, p, 92, 1, 0);
+  PeerConnectionHealth h;
+  peer_connection_get_health(pc, &h);
+  CHECK(h.video.reports == 1 && h.video.highest_sequence == 123 &&
+        h.video.cumulative_lost == -8388608 && h.video.fraction_lost == 129 &&
+        h.audio.highest_sequence == 456 && h.audio.cumulative_lost == 8388607 &&
+        h.video_pli == 1);
+  memset(p, 0, sizeof(p));
+  p[0] = 0x81;
+  p[1] = 206;
+  wire_put16(p + 2, 2);
+  wire_put32(p + 4, 77);
+  wire_put32(p + 8, pc->encoder.ssrc);
+  receive_packet(&m, p, 12, 1, 0);
+  CHECK(pc->health.video_pli == 1);
   close_media(&m);
 }
 static void compound_padding(void) {
@@ -315,6 +429,8 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 4; ++i)
       poison(i);
     source_churn();
+    authenticated_feedback();
+    bundled_feedback();
     compound_padding();
     receive_lengths();
     rollover();

@@ -20,6 +20,13 @@ typedef struct {
   int started;
 } VideoSender;
 
+enum { MAX_REPORTERS = 4 };
+typedef struct {
+  uint32_t first_ms, last_ms, packets, last_repeat_ms;
+  unsigned repeats;
+  int sent_audio, sent_video;
+} DeliveryWindow;
+
 struct PeerConnection {
   VideoSender *video;
   PeerConfiguration config;
@@ -37,6 +44,10 @@ struct PeerConnection {
     uint32_t ssrc;
   } remote;
   PeerConnectionStats stats;
+  PeerConnectionHealth health;
+  DeliveryWindow delivery;
+  uint32_t reporters[MAX_REPORTERS], last_audio_report_ms;
+  unsigned reporter_count, high_loss_reports;
   char *sdp;
   size_t sdp_size;
   uint8_t packet[STUN_ATTR_BUF_SIZE], plain[STUN_ATTR_BUF_SIZE];
@@ -68,6 +79,7 @@ static void release(PeerConnection *pc) {
   sctp_destroy_association(&pc->sctp);
   dtls_srtp_deinit(&pc->dtls);
   agent_destroy(&pc->agent);
+  pc->health.delivery_stalled = 0;
   mbedtls_platform_zeroize(&pc->remote, sizeof(pc->remote));
   if (pc->sdp) {
     mbedtls_platform_zeroize(pc->sdp, pc->sdp_size);
@@ -95,6 +107,155 @@ static int fail_at(PeerConnection *pc, const char *site, int line) {
   return -1;
 }
 #define fail(pc) fail_at(pc, __func__, __LINE__)
+
+void peer_connection_get_health(PeerConnection *pc, PeerConnectionHealth *out) {
+  if (!pc || !out)
+    return;
+  *out = pc->health;
+  out->udp_send_errors = pc->agent.udp_sockets[0].send_errors;
+  if (pc->agent.selected_pair) {
+    out->consent_age_ms = ports_get_epoch_time() - pc->agent.last_consent;
+    out->consent_valid = !pc->agent.consent_revoked &&
+                         out->consent_age_ms < AGENT_CONSENT_EXPIRY_MS;
+  }
+}
+
+#if defined(LIVE_PEER_WIFI_QUEUE_FALLBACK) && LIVE_PEER_WIFI_QUEUE_FALLBACK
+static void set_queue(PeerConnection *pc, PeerWifiQueue queue) {
+  int tos = queue == PEER_WIFI_PRIORITY ? (4 << 5) : 0;
+  if (setsockopt(pc->agent.udp_sockets[0].fd, IPPROTO_IP, IP_TOS, &tos,
+                 sizeof(tos)))
+    queue = PEER_WIFI_OPTION_FAILED;
+  pc->health.wifi_queue = queue;
+}
+#endif
+
+static void fallback_queue(PeerConnection *pc) {
+#if defined(LIVE_PEER_WIFI_QUEUE_FALLBACK) && LIVE_PEER_WIFI_QUEUE_FALLBACK
+  if (pc->health.wifi_queue == PEER_WIFI_PRIORITY)
+    set_queue(pc, PEER_WIFI_FALLBACK);
+#else
+  (void)pc;
+#endif
+}
+
+static void reset_delivery(PeerConnection *pc) {
+  pc->delivery = (DeliveryWindow){0};
+  pc->health.delivery_stalled = 0;
+}
+
+/* Count only successful sends. Silence, a slow reporter or a single missed
+ * consent response alone cannot demonstrate a delivery stall. */
+static void delivery_sent(PeerConnection *pc, uint32_t now, MediaCodec codec) {
+  DeliveryWindow *w = &pc->delivery;
+  if (w->packets && now - w->last_ms > 1000)
+    reset_delivery(pc);
+  if (!w->packets)
+    w->first_ms = now;
+  ++w->packets;
+  w->last_ms = now;
+  w->sent_audio |= codec == CODEC_OPUS;
+  w->sent_video |= codec == CODEC_H264;
+}
+
+static void check_delivery(PeerConnection *pc, uint32_t now) {
+  DeliveryWindow *w = &pc->delivery;
+  if (!w->packets)
+    return;
+  if (now - w->last_ms > 1000) {
+    reset_delivery(pc);
+    return;
+  }
+  int stuck = w->repeats >= 2 && now - w->last_repeat_ms <= 3000;
+  int stale = pc->agent.selected_pair && now - pc->agent.last_consent >= 12000;
+  int stalled =
+      w->packets >= 125 && now - w->first_ms >= 3500 && (stuck || stale);
+  if (stalled && !pc->health.delivery_stalled) {
+    ++pc->health.delivery_stalls;
+    fallback_queue(pc);
+  }
+  pc->health.delivery_stalled = stalled;
+}
+
+static int advance_report(PeerReceiverReport *prev, PeerReceiverReport next) {
+  if (!next.reports)
+    return 0;
+  uint32_t delta = next.highest_sequence - prev->highest_sequence;
+  if (prev->reports && (!delta || delta >= 0x80000000u))
+    return 0;
+  next.reports = prev->reports + 1;
+  *prev = next;
+  return 1;
+}
+
+static void apply_feedback(PeerConnection *pc, const RtcpFeedback *f,
+                           uint32_t now) {
+  PeerConnectionHealth *h = &pc->health;
+  int audio = advance_report(&h->audio, f->audio);
+  int video = advance_report(&h->video, f->video);
+  h->video_pli += f->pli;
+  if (audio || video) {
+    reset_delivery(pc);
+  } else {
+    DeliveryWindow *w = &pc->delivery;
+    /* Ignore repeats for an idle stream, including video between frames. */
+    if ((w->sent_audio && f->audio.reports &&
+         f->audio.highest_sequence == h->audio.highest_sequence) ||
+        (w->sent_video && f->video.reports &&
+         f->video.highest_sequence == h->video.highest_sequence)) {
+      ++w->repeats;
+      w->last_repeat_ms = now;
+      w->sent_audio = w->sent_video = 0;
+    }
+  }
+  if (audio) {
+    if (now - pc->last_audio_report_ms > 3000 || h->audio.fraction_lost < 26)
+      pc->high_loss_reports = 0;
+    pc->last_audio_report_ms = now;
+    if (h->audio.fraction_lost >= 26 && ++pc->high_loss_reports == 3)
+      fallback_queue(pc);
+    if (pc->onloss)
+      pc->onloss(
+          h->audio.fraction_lost / 256.f,
+          h->audio.cumulative_lost > 0 ? (uint32_t)h->audio.cumulative_lost : 0,
+          pc->config.user_data);
+  }
+}
+
+static int known_reporter(const PeerConnection *pc, uint32_t ssrc) {
+  for (unsigned i = 0; i < pc->reporter_count; ++i)
+    if (pc->reporters[i] == ssrc)
+      return 1;
+  return 0;
+}
+
+static int receive_rtcp(PeerConnection *pc, int n, uint32_t now) {
+  uint32_t ssrc = n >= 8 ? wire_u32(pc->packet + 4) : 0;
+  int known = (ssrc && ssrc == pc->remote.ssrc) || known_reporter(pc, ssrc);
+  if (!pc->config.audio_codec ||
+      (!known && pc->reporter_count == MAX_REPORTERS) ||
+      dtls_srtp_decrypt_rtcp_packet(&pc->dtls, pc->packet, &n)) {
+    ++pc->stats.rejected_rtcp;
+    return 0;
+  }
+  /* A receiver may send feedback before the first RTP packet, or use a
+   * different SSRC. Bound wildcard streams without evicting replay state or
+   * letting RTCP select the incoming audio source. */
+  RtcpFeedback f;
+  if (rtcp_parse_feedback(pc->packet, (size_t)n, pc->encoder.ssrc,
+                          pc->video ? pc->video->rtp.ssrc : 0, &f) ||
+      (!known && !f.audio.reports && !f.video.reports && !f.pli)) {
+    ++pc->stats.rejected_rtcp;
+    if (!known && srtp_remove_stream(pc->dtls.srtp_in, htonl(ssrc)))
+      return fail(pc);
+    return 0;
+  }
+  if (!known)
+    pc->reporters[pc->reporter_count++] = ssrc;
+  ++pc->stats.accepted_rtcp;
+  apply_feedback(pc, &f, now);
+  return 0;
+}
 
 static int recv_dtls(void *ctx, unsigned char *buf, size_t capacity) {
   DtlsSrtp *d = ctx;
@@ -134,7 +295,11 @@ static int send_audio_datagram(PeerConnection *pc, int n) {
   if (sent < 0 && socket->send_errors != errors &&
       udp_socket_send_would_block(socket))
     return 1;
-  return sent == n ? 0 : -1;
+  if (sent != n)
+    return -1;
+  ++pc->health.audio_packets_sent;
+  delivery_sent(pc, ports_get_epoch_time(), CODEC_OPUS);
+  return 0;
 }
 static void send_rtp(uint8_t *packet, size_t size, void *ctx) {
   PeerConnection *pc = ctx;
@@ -198,6 +363,9 @@ PeerConnection *peer_connection_create(PeerConfiguration *config) {
       goto bad;
   }
   if (config->audio_codec) {
+#if defined(LIVE_PEER_WIFI_QUEUE_FALLBACK) && LIVE_PEER_WIFI_QUEUE_FALLBACK
+    set_queue(pc, PEER_WIFI_PRIORITY);
+#endif
     rtp_encoder_init(&pc->encoder, config->audio_codec, send_rtp, pc);
     if (!pc->encoder.ssrc)
       goto bad;
@@ -409,6 +577,7 @@ static void poll_video(PeerConnection *pc) {
     return;
   }
   ++pc->stats.video_packets_sent;
+  delivery_sent(pc, ports_get_epoch_time(), CODEC_H264);
   pc->stats.video_bytes_sent += n;
   if (last) {
     ++pc->stats.video_frames_sent;
@@ -451,6 +620,7 @@ int peer_connection_loop(PeerConnection *pc) {
     // Expire reorder gaps even when the next UDP packet never arrives or
     // buffered DTLS records occupy this poll.
     rtp_decoder_flush(&pc->decoder, now);
+    check_delivery(pc, now);
     poll_video(pc);
     if ((uint32_t)(now - pc->agent.binding_request_sent_time) >=
             pc->agent.consent_interval &&
@@ -464,18 +634,7 @@ int peer_connection_loop(PeerConnection *pc) {
     if (n < 1)
       return 0;
     if (rtcp_probe(pc->packet, (size_t)n)) {
-      uint32_t ssrc = n >= 8 ? wire_u32(pc->packet + 4) : 0;
-      /* RTCP cannot select the audio source: a report sender need not be the
-         RTP sender. Wait for SDP or valid authenticated RTP to bind it. */
-      if (!pc->config.audio_codec || !ssrc || ssrc != pc->remote.ssrc ||
-          dtls_srtp_decrypt_rtcp_packet(&pc->dtls, pc->packet, &n))
-        ++pc->stats.rejected_rtcp;
-      else {
-        if (rtcp_validate(pc->packet, (size_t)n))
-          ++pc->stats.rejected_rtcp;
-        else
-          ++pc->stats.accepted_rtcp;
-      }
+      return receive_rtcp(pc, n, now);
     } else if (dtls_srtp_probe(pc->packet)) {
       pc->packet_size = n;
       return read_dtls(pc);
@@ -493,7 +652,7 @@ int peer_connection_loop(PeerConnection *pc) {
              Invalid first packets must neither pin the source nor retain a
              stream for every attacker-chosen SSRC. Keep an established
              stream's replay state intact. */
-          if (!pc->remote.ssrc &&
+          if (!pc->remote.ssrc && !known_reporter(pc, ssrc) &&
               srtp_remove_stream(pc->dtls.srtp_in, htonl(ssrc)))
             return fail(pc);
           ++pc->stats.rejected_rtp;
@@ -559,6 +718,8 @@ static int retry_audio_at(PeerConnection *pc, uint32_t now) {
     return 1;
   }
   pc->audio_retry_bytes = 0;
+  if (!result)
+    ++pc->health.audio_retries_sent;
   return result == 0 ? 0 : -1;
 }
 int peer_connection_retry_audio(PeerConnection *pc) {

@@ -33,7 +33,20 @@ static ssize_t injected_sendto(int fd, const void *p, size_t n, int flags,
 #define sendto injected_sendto
 #include "../src/socket.c"
 #undef sendto
+static int tos_error, last_tos;
+static unsigned tos_calls;
+static int injected_setsockopt(int fd, int level, int name, const void *value,
+                               socklen_t length) {
+  CHECK(fd >= 0 && level == IPPROTO_IP && name == IP_TOS);
+  CHECK(value && length == sizeof(int));
+  last_tos = *(const int *)value;
+  ++tos_calls;
+  return tos_error;
+}
+#define LIVE_PEER_WIFI_QUEUE_FALLBACK 1
+#define setsockopt injected_setsockopt
 #include "../src/peer_connection.c"
+#undef setsockopt
 #include "peer.h"
 static PeerConnection *connected(UdpSocket *remote) {
   PeerConfiguration c = {.local_address = "127.0.0.1",
@@ -168,6 +181,10 @@ static void rtp_pressure(void) {
     CHECK(pc->encoder.seq_number == seq && pc->encoder.timestamp == timestamp);
     CHECK(retry_audio_at(pc, start + 13) == -1 && calls == before + 2);
   }
+  PeerConnectionHealth h;
+  peer_connection_get_health(pc, &h);
+  CHECK(h.audio_packets_sent == 4 && h.audio_retries_sent == 3 &&
+        h.udp_send_errors == 7 && h.consent_valid);
   next_error = EBADF;
   CHECK(peer_connection_send_audio(pc, opus, sizeof(opus)) == -1);
   CHECK(peer_connection_retry_audio(pc) == -1);
@@ -206,16 +223,111 @@ static void timed_audio_pressure(void) {
   CHECK(peer_connection_send_audio_at(pc, opus, sizeof(opus), 1920) == -1);
   unsigned before = calls;
   pc->agent.last_consent = ports_get_epoch_time() - 30000;
+  PeerConnectionHealth h;
+  peer_connection_get_health(pc, &h);
+  CHECK(!h.consent_valid && h.consent_age_ms >= 30000 &&
+        !pc->agent.consent_revoked);
   CHECK(retry_audio_at(pc, pc->audio_retry_start + 12) == -1);
   CHECK(calls == before && pc->agent.consent_revoked);
   peer_connection_destroy(pc);
   udp_socket_close(&remote);
+}
+static void delivery_health(void) {
+  UdpSocket remote = {.fd = -1};
+  PeerConnection *pc = connected(&remote);
+  PeerConnectionHealth *h = &pc->health;
+  CHECK(h->wifi_queue == PEER_WIFI_PRIORITY && last_tos == 128);
+  unsigned before = tos_calls;
+  uint32_t start = UINT32_MAX - 2000;
+  pc->agent.last_consent = start;
+  for (unsigned i = 0; i <= 200; ++i)
+    delivery_sent(pc, start + i * 20, CODEC_OPUS);
+  check_delivery(pc, start + 4000);
+  CHECK(!h->delivery_stalled); /* Healthy consent, no reports. */
+  pc->agent.last_consent = start - 8000;
+  check_delivery(pc, start + 4000);
+  check_delivery(pc, start + 4010);
+  CHECK(h->delivery_stalled && h->delivery_stalls == 1);
+  CHECK(tos_calls == before + 1 && !last_tos &&
+        h->wifi_queue == PEER_WIFI_FALLBACK);
+  pc->agent.last_consent = start + 4020;
+  check_delivery(pc, start + 4020);
+  CHECK(!h->delivery_stalled);
+  start += 4020;
+  RtcpFeedback f = {.audio = {.reports = 1, .highest_sequence = 20}};
+  apply_feedback(pc, &f, start);
+  for (unsigned i = 0; i <= 200; ++i) {
+    delivery_sent(pc, start + i * 20, CODEC_OPUS);
+    if (i && i % 100 == 0)
+      apply_feedback(pc, &f, start + i * 20);
+  }
+  check_delivery(pc, start + 4000);
+  CHECK(h->delivery_stalled && h->delivery_stalls == 2 &&
+        h->audio.reports == 1 && tos_calls == before + 1);
+  ++f.audio.highest_sequence;
+  apply_feedback(pc, &f, start + 4100);
+  CHECK(!h->delivery_stalled);
+  for (unsigned i = 0; i < 200; ++i)
+    delivery_sent(pc, start + 4200 + i * 20, CODEC_H264);
+  apply_feedback(pc, &f, start + 8200);
+  CHECK(!pc->delivery.repeats); /* Repeated report for idle audio. */
+  check_delivery(pc, start + 22000); /* No sending during long silence. */
+  CHECK(!h->delivery_stalled && !pc->delivery.packets);
+  f = (RtcpFeedback){.video = {.reports = 1, .highest_sequence = 56}};
+  start += 22000;
+  pc->agent.last_consent = start;
+  apply_feedback(pc, &f, start);
+  for (unsigned i = 0; i <= 200; ++i) {
+    delivery_sent(pc, start + i * 20, CODEC_H264);
+    if (i && i % 100 == 0)
+      apply_feedback(pc, &f, start + i * 20);
+  }
+  check_delivery(pc, start + 4000);
+  CHECK(h->delivery_stalled && h->delivery_stalls == 3);
+  peer_connection_close(pc);
+  PeerConnectionHealth snapshot;
+  peer_connection_get_health(pc, &snapshot);
+  CHECK(!snapshot.consent_valid && !snapshot.delivery_stalled);
+  peer_connection_destroy(pc);
+  udp_socket_close(&remote);
+}
+static void wifi_fallback(void) {
+  UdpSocket remote = {.fd = -1};
+  for (int failure = 0; failure < 3; ++failure) {
+    tos_error = failure == 1 ? -1 : 0;
+    PeerConnection *pc = connected(&remote);
+    unsigned before = tos_calls;
+    tos_error = failure == 2 ? -1 : 0;
+    RtcpFeedback f = {.audio = {.reports = 1, .fraction_lost = 26}};
+    for (unsigned i = 0; i < 3; ++i)
+      apply_feedback(pc, &f, 500 * i);
+    ++f.audio.highest_sequence;
+    apply_feedback(pc, &f, 1100);
+    ++f.audio.highest_sequence;
+    apply_feedback(pc, &f, 5000); /* Break the streak. */
+    ++f.audio.highest_sequence;
+    apply_feedback(pc, &f, 6000);
+    CHECK(tos_calls == before);
+    for (unsigned i = 7; i <= 12; ++i) {
+      ++f.audio.highest_sequence;
+      apply_feedback(pc, &f, 1000 * i);
+    }
+    CHECK(tos_calls == before + (failure != 1));
+    CHECK(pc->health.wifi_queue ==
+          (failure ? PEER_WIFI_OPTION_FAILED : PEER_WIFI_FALLBACK));
+    CHECK(!pc->agent.consent_revoked);
+    peer_connection_destroy(pc);
+    udp_socket_close(&remote);
+  }
+  tos_error = 0;
 }
 int main(void) {
   CHECK(!peer_init());
   initial_pressure();
   rtp_pressure();
   timed_audio_pressure();
+  delivery_health();
+  wifi_fallback();
   consent_pressure(ENOMEM);
   consent_pressure(ENOBUFS);
   consent_pressure(EAGAIN);

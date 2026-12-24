@@ -41,7 +41,14 @@ int LLVMFuzzerTestOneInput(const uint8_t *input, size_t size) {
     if (!rtp_payload(input, size, &offset, &length) &&
         (offset > size || length > size - offset))
       abort();
-    rtcp_validate(input, size);
+    RtcpFeedback feedback;
+    memset(&feedback, 0xa5, sizeof(feedback));
+    uint32_t target = size >= 12 ? wire_u32(input + 8) : 1;
+    if (rtcp_parse_feedback(input, size, target, 2, &feedback)) {
+      for (size_t i = 0; i < sizeof(feedback); ++i)
+        if (((const unsigned char *)&feedback)[i] != 0xa5)
+          abort(); /* Reject the entire compound before publishing feedback. */
+    }
     RtpDecoder decoder;
     rtp_decoder_init(&decoder, CODEC_OPUS, NULL, NULL);
     rtp_decoder_push(&decoder, input, size, UINT32_MAX - 10);

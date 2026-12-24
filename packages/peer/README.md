@@ -79,8 +79,8 @@ Explicitly unsupported: answering offers, renegotiation/ICE restart, trickle ICE
 ICE role conflicts, remote peer-reflexive candidate discovery, TURN allocations, TCP,
 IPv6, mDNS resolution, receiving video, other audio codecs, unordered/partial-reliability channels,
 channel reopening/reset, unidirectional/inactive audio, RTP retransmission, congestion control, adaptive jitter buffering, packet-loss concealment,
-and outbound RTCP reports. Authenticated incoming RTCP is validated and counted;
-RTCP feedback does not yet adjust media behavior. This is a bounded framework,
+and outbound RTCP reports. Incoming RTCP provides delivery diagnostics and
+an optional Wi-Fi fallback. This is a bounded framework,
 not a complete WebRTC implementation. Valid unsupported TCP/IPv6/hostname
 candidates in an answer are skipped without DNS lookups; at least one usable
 numeric IPv4/UDP candidate is required.
@@ -209,6 +209,45 @@ next eligible poll. The retry expires at 20 ms, on a new audio send, or on
 loss of consent. It returns 1 while pending, 0 on success and -1 when no
 retry remains. No packet accepted by the socket is retransmitted.
 
+### Transport health
+
+Call `peer_connection_get_health(peer, &health)` on the owner thread. This
+snapshot leaves the existing stats and configuration structures unchanged.
+It includes successful audio datagrams (with retries counted separately),
+local UDP errors, current ICE consent validity and the age of the last
+authenticated consent response in milliseconds. Age is zero before selection.
+
+The peer authenticates SRTCP and validates the entire compound before using
+reception blocks in sender or receiver reports. Blocks must name the local
+audio or video SSRC. Up to four other reporter SSRCs can send feedback
+independently of the remote RTP source. The peer retains their replay state.
+For each stream, `reports` counts the first observation and advances of the
+extended highest sequence number, at most once per datagram. A zero count
+means no measurement. Divide `fraction_lost` by 256 for interval loss.
+Jitter uses the stream's RTP clock, as defined in
+[RFC 3550](https://www.rfc-editor.org/rfc/rfc3550.html#section-6.4.1).
+The optional audio loss callback receives that fraction and cumulative loss
+clamped at zero. The snapshot preserves signed loss and counts picture loss
+indications for the local video stream. Keyframe scheduling stays with the app.
+
+`delivery_stalled` is an advisory signal. It requires at least 125 successful
+RTP sends over at least 3.5 seconds without reported progress on either stream,
+plus two repeated sequence observations for active media (latest within 3
+seconds) or a consent response at least 12 seconds old. Progress or a send
+gap over one second resets the observation window. Missing reports alone
+with healthy consent do not trigger a stall. `delivery_stalls` counts entries
+into this state. These checks never change ICE consent or disconnect the peer.
+
+On ESP-IDF, `CONFIG_LIVE_PEER_WIFI_QUEUE_FALLBACK=y` requests IPv4 precedence
+4 on the bundled UDP socket, including control traffic. A stall or three
+advancing audio reports with at least 26/256 loss each, at most three seconds
+apart, switches once to precedence 0. See the
+[ESP32-S3 Wi-Fi queue mapping](https://docs.espressif.com/projects/esp-idf/en/v5.5.2/esp32s3/api-guides/wifi.html).
+The option defaults off. Test it on the target network. `wifi_queue` reflects
+the socket option result, without measuring how an access point treats it.
+
+### Port and memory considerations
+
 SCTP restart/reset requires a fresh peer. Send paths enforce consent expiry even
 between polls, but timely polling is still required for receiving revocations.
 A non-POSIX port must implement those facilities and validate usrsctp's platform
@@ -239,6 +278,11 @@ CMake cache settings; increase them for applications with many concurrent peers.
 Values must be powers of two from 1 through 65536. The regression suite checks
 128 simultaneous endpoints, including a 128-entry collision chain, routing,
 fragmented messages, teardown, and global reinitialization.
+
+With ESP-IDF PSRAM enabled, the port prefers external RAM for long-lived
+usrsctp TIME_WAIT verification-tag blocks and falls back to byte-addressable
+heap memory. The allocation override is scoped to the pinned usrsctp PCB
+source. Packet buffers, tag retention and expiry rules are unchanged.
 
 Offers retain an allocation sized to their serialized text instead of reserving
 8 KiB for the whole connection. The returned pointer still lives until close or

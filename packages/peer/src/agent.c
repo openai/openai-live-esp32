@@ -180,7 +180,8 @@ int agent_has_consent(Agent *a) {
   if (!a || !a->selected_pair || a->consent_revoked)
     return 0;
   /* Latch expiry: a late response cannot resurrect an expired transport. */
-  if ((uint32_t)(ports_get_epoch_time() - a->last_consent) >= 30000) {
+  if ((uint32_t)(ports_get_epoch_time() - a->last_consent) >=
+      AGENT_CONSENT_EXPIRY_MS) {
     a->consent_revoked = 1;
     return 0;
   }

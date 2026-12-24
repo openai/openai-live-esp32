@@ -20,8 +20,7 @@
  * This is not a drop-in replacement for the complete upstream libpeer API.
  * Legacy enums/functions below are retained for migration: unsupported codecs,
  * inbound video, TURN, trickle ICE, answer generation, and renegotiation fail
- * explicitly. The packet-loss callback is reserved and is not dispatched in
- * this version.
+ * explicitly.
  */
 #ifndef PEER_CONNECTION_H_
 #define PEER_CONNECTION_H_
@@ -119,6 +118,33 @@ typedef struct PeerConnectionStats {
   uint64_t video_bytes_sent;
 } PeerConnectionStats;
 void peer_connection_get_stats(PeerConnection *, PeerConnectionStats *);
+
+/* Latest advancing reception report about a local RTP stream (RFC 3550).
+ * Zero reports means unknown. Jitter is in RTP ticks, loss in units of 1/256.
+ * Duplicate packets can produce negative cumulative loss. */
+typedef struct PeerReceiverReport {
+  uint32_t reports, highest_sequence, jitter;
+  int32_t cumulative_lost;
+  uint8_t fraction_lost;
+} PeerReceiverReport;
+
+typedef enum PeerWifiQueue {
+  PEER_WIFI_DEFAULT = 0,
+  PEER_WIFI_PRIORITY,
+  PEER_WIFI_FALLBACK,
+  PEER_WIFI_OPTION_FAILED
+} PeerWifiQueue;
+
+typedef struct PeerConnectionHealth {
+  PeerReceiverReport audio, video;
+  uint32_t audio_packets_sent, audio_retries_sent, udp_send_errors, video_pli;
+  uint32_t consent_age_ms, delivery_stalls;
+  int consent_valid, delivery_stalled;
+  PeerWifiQueue wifi_queue;
+} PeerConnectionHealth;
+/* Owner-thread snapshot. Delivery stalls are advisory and never grant,
+ * extend or revoke ICE consent. Retries are a subset of audio_packets_sent. */
+void peer_connection_get_health(PeerConnection *, PeerConnectionHealth *);
 int peer_connection_set_remote_description_n(PeerConnection *, const char *,
                                              size_t, SdpType);
 
@@ -201,12 +227,12 @@ const char *peer_connection_create_offer(PeerConnection *pc);
 const char *peer_connection_create_answer(PeerConnection *pc);
 
 /**
- * @brief register callback function to handle packet loss from RTCP receiver
- * report
+ * @brief Receive authenticated, advancing audio reports. Loss is a fraction
+ * in [0,1); negative cumulative loss is clamped to zero for this callback.
  * @param[in] peer connection
  * @param[in] callback function void (*cb)(float fraction_loss, uint32_t
  * total_loss, void *userdata)
- * @param[in] userdata for callback function
+ * The callback receives PeerConfiguration.user_data.
  */
 void peer_connection_on_receiver_packet_loss(
     PeerConnection *pc,

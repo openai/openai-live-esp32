@@ -118,13 +118,17 @@ int main(int argc, char **argv) {
     }
     PeerConnectionStats stats;
     peer_connection_get_stats(peer, &stats);
+    PeerConnectionHealth health;
+    peer_connection_get_health(peer, &health);
     printf("RESULT audio=%u messages=%u rtp=%" PRIu64 " bad_rtp=%" PRIu64
            " rtcp=%" PRIu64 " bad_rtcp=%" PRIu64 " dtls_failures=%" PRIu64
-           " late=%" PRIu32 " reordered=%" PRIu32 " playout_lost=%" PRIu32 "\n",
+           " late=%" PRIu32 " reordered=%" PRIu32 " playout_lost=%" PRIu32
+           " audio_reports=%" PRIu32 " stalls=%" PRIu32 " consent=%d\n",
            audio_received, messages_received, stats.accepted_rtp,
            stats.rejected_rtp, stats.accepted_rtcp, stats.rejected_rtcp,
            stats.dtls_failures, stats.rtp_late_dropped, stats.rtp_reordered,
-           stats.rtp_playout_gaps);
+           stats.rtp_playout_gaps, health.audio.reports, health.delivery_stalls,
+           health.consent_valid);
     if (ret)
       break;
     if (reject)
