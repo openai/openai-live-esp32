@@ -182,6 +182,7 @@ int peer_sdp_parse(const char *data, size_t size, PeerSdp *out) {
   int section = 0, bundle_seen = 0, limits_seen = 0;
   SdpScope scope[4] = {0};
   int h264 = 0, fmtp = 0, video_mux = 0;
+  uint32_t video_reporter = 0;
   unsigned header = 0;
   char bundle[100] = {0};
   for (size_t pos = 0; pos < size;) {
@@ -327,14 +328,25 @@ int peer_sdp_parse(const char *data, size_t size, PeerSdp *out) {
       s.rtcp_mux = 1;
     } else if (!strncmp(line, "a=ssrc:", 7)) {
       char *space = strchr(line + 7, ' ');
-      if (section != 1 || !space || attribute_syntax(space + 1))
+      if ((section != 1 && section != 3) || !space ||
+          attribute_syntax(space + 1))
         return -1;
       *space = 0;
       uint32_t value;
-      if (decimal(line + 7, UINT32_MAX, &value) || !value ||
-          (s.ssrc && s.ssrc != value))
+      if (decimal(line + 7, UINT32_MAX, &value) || !value)
         return -1;
-      s.ssrc = value;
+      if (section == 3) {
+        /* aiortc signals an RTCP CNAME even on recvonly video. Validate it
+         * without binding audio or admitting a reporter before SRTCP. */
+        if (strncmp(space + 1, "cname:", 6) || !space[7] || value == s.ssrc ||
+            (video_reporter && video_reporter != value))
+          return -1;
+        video_reporter = value;
+      } else {
+        if (s.ssrc && s.ssrc != value)
+          return -1;
+        s.ssrc = value;
+      }
     } else if (!strncmp(line, "a=sctp-port:", 12)) {
       uint32_t port;
       if (section != 2 || s.sctp_port || decimal(line + 12, 65535, &port) ||

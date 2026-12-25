@@ -15,6 +15,7 @@ idf_component_register(SRCS ${srcs} INCLUDE_DIRS "${peer_root}/include"
     PRIV_INCLUDE_DIRS "${peer_root}/src" "${deps}/usrsctp/usrsctplib"
     REQUIRES mbedtls lwip esp_netif esp_timer pthread)
 target_compile_definitions(${COMPONENT_LIB} PRIVATE CONFIG_USE_LWIP=1 HAVE_SCONN_LEN
+    LIVE_PEER_WIFI_QUEUE_FALLBACK=$<BOOL:${CONFIG_LIVE_PEER_WIFI_QUEUE_FALLBACK}>
     LIVE_PEER_TRACE_ICE=$<BOOL:${CONFIG_LIVE_PEER_TRACE_ICE}>)
 
 if(CMAKE_BUILD_EARLY_EXPANSION)
@@ -29,6 +30,11 @@ list(APPEND sctp_src "${deps}/usrsctp/usrsctplib/user_environment.c"
     "${deps}/usrsctp/usrsctplib/user_recv_thread.c"
     "${deps}/usrsctp/usrsctplib/user_socket.c")
 add_library(live_usrsctp STATIC ${sctp_src} "idf_time.c")
+if(CONFIG_SPIRAM)
+    set_property(SOURCE "${deps}/usrsctp/usrsctplib/netinet/sctp_pcb.c"
+        APPEND PROPERTY COMPILE_DEFINITIONS LIVE_PEER_PREFER_PSRAM_TAGS)
+    target_link_libraries(live_usrsctp PRIVATE idf::heap)
+endif()
 include("${peer_root}/cmake/sctp_profile.cmake")
 live_peer_configure_sctp(live_usrsctp)
 target_include_directories(live_usrsctp PRIVATE "${deps}/usrsctp/usrsctplib")

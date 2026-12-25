@@ -8,6 +8,15 @@ menu "Portable WebRTC peer"
             from signaling after DTLS completes. IDF 6 defaults to discarding
             that certificate, which prevents this mandatory identity check.
 
+    config LIVE_PEER_WIFI_QUEUE_FALLBACK
+        bool "Try Wi-Fi video priority with best-effort fallback"
+        default n
+        help
+            Set IPv4 precedence 4 on the shared UDP socket for media peers.
+            Return to best effort on sustained audio loss or a delivery stall.
+            This affects all bundled traffic. Leave disabled unless tested
+            on the target Wi-Fi network.
+
     config LIVE_PEER_TRACE_ICE
         bool "Log ICE consent diagnostics"
         default n

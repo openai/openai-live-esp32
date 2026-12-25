@@ -11,6 +11,8 @@
 #include "stun.h"
 #include "utils.h"
 
+#define AGENT_CONSENT_EXPIRY_MS 30000u
+
 #ifndef AGENT_MAX_DESCRIPTION
 #define AGENT_MAX_DESCRIPTION 40960
 #endif

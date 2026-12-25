@@ -19,3 +19,22 @@ struct ip {
 #ifndef CMSG_ALIGN
 #define CMSG_ALIGN(n) (((n) + sizeof(size_t) - 1) & ~(sizeof(size_t) - 1))
 #endif
+
+#ifdef LIVE_PEER_PREFER_PSRAM_TAGS
+/* Only sctp_pcb.c. TIME_WAIT verification-tag blocks can outlive multiple
+ * associations. Keep their lifetime and ordinary free() intact, preferring
+ * external RAM for these cold blocks and leaving packet allocations alone. */
+#include "esp_heap_caps.h"
+#include <netinet/sctp_os.h>
+struct sctp_tagblock;
+#undef SCTP_MALLOC
+#define SCTP_MALLOC(var, type, size, name)                                     \
+  do {                                                                         \
+    if (_Generic((type)0, struct sctp_tagblock *: 1, default: 0)) {            \
+      (var) = (type)heap_caps_malloc_prefer(                                   \
+          (size), 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_8BIT);    \
+    } else {                                                                   \
+      MALLOC(var, type, size, name, M_NOWAIT);                                 \
+    }                                                                          \
+  } while (0)
+#endif
