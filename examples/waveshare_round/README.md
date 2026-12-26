@@ -46,7 +46,6 @@ python tools/prepare_waveshare_round.py \
   --key-file "$HOME/.config/openai-live-esp32/api-key" \
   --wifi-file "$HOME/.config/openai-live-esp32/wifi.json"
 export LIVE_VOICE_PRIVATE_DIR="$HOME/.cache/openai-live-waveshare-round/private"
-export LIVE_PEER_DEPS_DIR="$HOME/.cache/openai-live-waveshare-round/vendor/peer"
 idf.py -C examples/waveshare_round build
 ```
 

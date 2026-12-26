@@ -67,7 +67,9 @@ IDs continue to use `session.delegation.responses.instructions`.
 
 Add `components/live`, `components/live_esp32`, and `components/live_peer`
 to your ESP-IDF project. `live_peer` builds the portable `packages/peer` library
-and pinned source dependencies prepared by `tools/prepare_peer.py`. Include
+and pinned source dependencies prepared by `tools/prepare_peer.py`. The build looks
+for them in `vendor/peer` next to `LIVE_VOICE_PRIVATE_DIR`, or in
+`LIVE_PEER_DEPS_DIR` if you set it. Include
 the prepared Mbed TLS component as well; it retains ESP-IDF's hardware and
 certificate-bundle integration with the pinned 3.6.8 source. The adapter's manifest
 resolves its audio codec dependency. The Waveshare preparation script is a

@@ -56,7 +56,6 @@ python tools/prepare_m5stack.py \
   --key-file "$HOME/.config/openai-live-esp32/api-key" \
   --wifi-file "$HOME/.config/openai-live-esp32/wifi.json"
 export LIVE_VOICE_PRIVATE_DIR="$HOME/.cache/openai-live-m5stack/private"
-export LIVE_PEER_DEPS_DIR="$HOME/.cache/openai-live-m5stack/vendor/peer"
 idf.py -C examples/m5stack build
 ```
 
