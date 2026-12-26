@@ -84,9 +84,11 @@ press-and-release. **Never press BOOT during a call or local audio test:** the
 switch shares GPIO0 with the active audio clock. `live diagnostics` reports
 whether GPIO0 is an idle input or an active clock output.
 
-The [standalone-board CI workflow](../.github/workflows/m5stack.yml) builds
-M5Stack and Sonatino with ESP-IDF 5.5.6 and synthetic credentials, verifies their
-dependency-lock versions/hashes, and runs the host CTest and Python suites.
+The [host test workflow](../.github/workflows/host.yml) runs the CTest and Python
+suites on every pull request. The
+[standalone-board CI workflow](../.github/workflows/m5stack.yml) builds the S3
+boards with ESP-IDF 5.5.6 and synthetic credentials, and verifies their
+dependency-lock versions/hashes.
 CI does not flash hardware or make Live calls. Board-specific hardware results
 and limitations are in each example's README; the historical measurements
 below apply to Waveshare.
