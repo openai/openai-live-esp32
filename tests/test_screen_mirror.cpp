@@ -12,6 +12,8 @@ int main() {
     pixels[i] = i;
   assert(rle(pixels, sizeof(pixels), packed, sizeof(packed)) == 0);
   assert(rle(pixels, sizeof(pixels), packed, 0) == 0);
+  const uint8_t odd[5] = {0x11, 0x22, 0x11, 0x22, 0x11};
+  assert(rle(odd, sizeof(odd), packed, sizeof(packed)) == 0);
   const uint8_t golden[] = {0x11, 0, 0x22, 0x33, 0};
   const uint8_t expected[] = {2, 0x11, 3, 0x22, 0x33, 1};
   uint8_t encoded[1100]{};
