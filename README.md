@@ -9,8 +9,8 @@ on supported ESP32 boards. The project has two parts.
 1. **Core SDK:** a portable C protocol library and an ESP-IDF WebRTC/Opus adapter.
 2. **Device examples:** a native Live Voice app for the **Waveshare
    ESP32-S3-Touch-AMOLED-1.8 V2**, integrated into its Brookesia launcher,
-   standalone apps for the round **Waveshare ESP32-S3-Touch-AMOLED-1.75** and
-   **M5Stack CoreS3 LITE**, and a screenless **Sonatino**
+   standalone apps for the round **Waveshare ESP32-S3-Touch-AMOLED-1.75** (and
+   its **1.75C** enclosure version) and **M5Stack CoreS3 LITE**, and a screenless **Sonatino**
    headset example, plus **M5Stack StackChan** with camera/servos and
    **ESP-Mosaico** with camera, interaction module, and sensors.
 
@@ -155,7 +155,7 @@ here. These are **illustrative, working example apps**: use one on its named
 device to get started, or adapt its board drivers and controls for your own
 project. The same core SDK supports these integrations.
 
-**Chinese and Japanese captions** are enabled by default on both Waveshare
+**Chinese and Japanese captions** are enabled by default on the Waveshare
 boards, CoreS3, StackChan and Mosaico. Rebuild and flash to update existing
 devices. The first build downloads a pinned font and uses a native C compiler
 to create the [caption bitmaps](examples/common/fonts/README.md). Pass
@@ -176,6 +176,7 @@ uses 240 ms. See each device guide for its validation status.
 | --- | --- | --- | --- |
 | Waveshare ESP32-S3-Touch-AMOLED-1.8 V2 | Built-in microphone/speaker; 368 × 448 AMOLED | Touch Start/Stop; USB commands and screen mirror | [Waveshare guide](examples/waveshare/README.md) |
 | Waveshare ESP32-S3-Touch-AMOLED-1.75 | Built-in microphones; SPK connector for an external speaker; round 466 × 466 AMOLED | Touch Start/Stop; USB commands and idle screenshots | [Round Waveshare guide](examples/waveshare_round/README.md) |
+| Waveshare ESP32-S3-Touch-AMOLED-1.75C | Built-in microphones and fitted speaker; round 466 × 466 AMOLED | Touch Start/Stop; USB commands and idle screenshots | [1.75C guide](examples/waveshare_round_c/README.md) |
 | M5Stack CoreS3 LITE | Built-in microphones/speaker and camera; 320 × 240 LCD | Touch Start/Stop; USB commands | [M5Stack guide](examples/m5stack/README.md) |
 | M5Stack StackChan (K151) | CoreS3 microphones/speaker/camera and LCD; feedback pan/tilt servos | Short power press, Instant Connect, speech wake, live camera and head movement | [StackChan guide](examples/stackchan/README.md) |
 | M5Stack StackChan Cinema (K151, separate example) | Silent SD-card films with on-device semantic search, plus the same voice/camera/motion tools | Touch the film to reveal Start/Stop; transcript-driven scenes | [Cinema guide](examples/stackchan_cinema/README.md) |

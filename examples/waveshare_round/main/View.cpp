@@ -3,7 +3,7 @@
 #include "CaptionFont.hpp"
 #include "TranscriptPage.hpp"
 #include "UsageSummary.hpp"
-#include "bsp/esp32_s3_touch_amoled_1_75.h"
+#include "Bsp.hpp"
 #include "bsp/touch.h"
 #include "src/misc/lv_text_private.h"
 #include <algorithm>

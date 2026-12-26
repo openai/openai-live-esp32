@@ -11,6 +11,8 @@ a fitted speaker. Disconnect USB before attaching the speaker.
 
 It is a different board from the rectangular 1.8 V2 in
 [`examples/waveshare`](../waveshare). Their firmware images are not interchangeable.
+The **1.75C** enclosure version uses different reset and audio clock pins; build
+[`examples/waveshare_round_c`](../waveshare_round_c) for it instead.
 
 It uses the same `live`, `live_esp32`, and `live_peer` SDK components as the other
 examples: HTTPS preconnection, WebRTC, Opus, the 120 ms playback reserve, colored

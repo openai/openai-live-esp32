@@ -33,3 +33,4 @@ api-key
 vendor/
 .cache/
 .venv/
+!/examples/waveshare_round_c/dependencies.lock
