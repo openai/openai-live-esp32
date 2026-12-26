@@ -16,6 +16,8 @@ extern "C" {
  */
 #define LIVE_DEFAULT_MODEL "gpt-live-1.2"
 #define LIVE_MAX_JSON_BYTES 16384
+/* Incoming events only. Matches the max-message-size in the SDP offer. */
+#define LIVE_MAX_EVENT_BYTES 65536
 #define LIVE_MAX_SDP_BYTES 8192
 #define LIVE_MAX_COMMENTARY_BYTES 256
 #define LIVE_MIN_IDLE_TIMEOUT_S 5
@@ -113,7 +115,7 @@ live_result_t live_connection_answer(live_session_t *session, int http_status,
 
 /* Feed one complete data-channel JSON message. Unknown events are forwarded
  * unchanged. Commands require session.started; do not send session.start on
- * the WebRTC data channel. Incoming payloads have a 16 KiB / 32-level bound. */
+ * the WebRTC data channel. Incoming payloads have a 64 KiB / 32-level bound. */
 live_result_t live_session_receive(live_session_t *session, const char *json,
                                    size_t length);
 live_result_t live_session_mute(live_session_t *session, bool muted);

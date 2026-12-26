@@ -53,11 +53,12 @@ static const char *string_field(const cJSON *object, const char *name) {
   return cJSON_IsString(value) ? value->valuestring : NULL;
 }
 
-static live_result_t parse_value(const char *json, size_t length, cJSON **out) {
+static live_result_t parse_value(const char *json, size_t length,
+                                 size_t maximum, cJSON **out) {
   *out = NULL;
   if (!json || !length)
     return LIVE_INVALID_ARGUMENT;
-  if (length > LIVE_MAX_JSON_BYTES)
+  if (length > maximum)
     return LIVE_LIMIT_EXCEEDED;
   /* Bound recursion before cJSON allocates a tree or descends into it. */
   unsigned depth = 0;
@@ -106,8 +107,9 @@ static live_result_t parse_value(const char *json, size_t length, cJSON **out) {
   return LIVE_OK;
 }
 
-static live_result_t parse(const char *json, size_t length, cJSON **out) {
-  live_result_t result = parse_value(json, length, out);
+static live_result_t parse(const char *json, size_t length, size_t maximum,
+                           cJSON **out) {
+  live_result_t result = parse_value(json, length, maximum, out);
   if (result == LIVE_OK && !cJSON_IsObject(*out)) {
     cJSON_Delete(*out);
     *out = NULL;
@@ -195,9 +197,9 @@ live_result_t live_session_create(const live_config_t *config,
     return LIVE_INVALID_ARGUMENT;
   if (config->responses_tools_json) {
     cJSON *tools = NULL;
-    live_result_t result =
-        parse_value(config->responses_tools_json,
-                    strlen(config->responses_tools_json), &tools);
+    live_result_t result = parse_value(config->responses_tools_json,
+                                       strlen(config->responses_tools_json),
+                                       LIVE_MAX_JSON_BYTES, &tools);
     bool valid = result == LIVE_OK && function_tools_valid(tools);
     cJSON_Delete(tools);
     if (!valid)
@@ -262,7 +264,8 @@ live_result_t live_session_create(const live_config_t *config,
       cJSON *tools = NULL;
       if (config->responses_tools_json)
         parse_value(config->responses_tools_json,
-                    strlen(config->responses_tools_json), &tools);
+                    strlen(config->responses_tools_json), LIVE_MAX_JSON_BYTES,
+                    &tools);
       else
         tools = cJSON_CreateArray();
       if (!tools || !cJSON_AddItemToObject(responses, "tools", tools)) {
@@ -356,7 +359,7 @@ static live_result_t parse_answer(live_session_t *s, int status,
   if (status != 201)
     return LIVE_HTTP_ERROR;
   cJSON *root = NULL;
-  live_result_t result = parse(json, length, &root);
+  live_result_t result = parse(json, length, LIVE_MAX_JSON_BYTES, &root);
   if (result != LIVE_OK)
     return result;
   const char *id = string_field(ticket ? root : field(root, "session"), "id");
@@ -417,7 +420,7 @@ live_result_t live_session_receive(live_session_t *s, const char *json,
       s->state != LIVE_CLOSING)
     return LIVE_INVALID_STATE;
   cJSON *root = NULL;
-  live_result_t result = parse(json, length, &root);
+  live_result_t result = parse(json, length, LIVE_MAX_EVENT_BYTES, &root);
   if (result != LIVE_OK)
     return result;
   const char *type = string_field(root, "type");
@@ -468,8 +471,14 @@ live_result_t live_session_receive(live_session_t *s, const char *json,
       s->inference = INFERENCE_AWAKE;
   }
   if (s->on_event) {
+    /* Callbacks parse the payload themselves. Release this tree first so a
+     * large event never needs two of them. */
+    char name[128];
+    strcpy(name, type);
+    cJSON_Delete(root);
+    root = NULL;
     s->busy = true;
-    s->on_event(s->context, type, json, length);
+    s->on_event(s->context, name, json, length);
     s->busy = false;
   }
 done:
@@ -547,7 +556,7 @@ live_result_t live_session_response_item(live_session_t *s, const char *json,
   if (s->state != LIVE_ACTIVE || !responses_enabled(s))
     return LIVE_INVALID_STATE;
   cJSON *item = NULL;
-  live_result_t result = parse(json, length, &item);
+  live_result_t result = parse(json, length, LIVE_MAX_JSON_BYTES, &item);
   if (result != LIVE_OK)
     return result;
   if (!text_fits(string_field(item, "type"), 127)) {
