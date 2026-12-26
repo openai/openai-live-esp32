@@ -22,7 +22,8 @@ the vendor launcher; Brookesia, Xiaozhi apps, and downloaded media are not neede
 The initial Start button is 260 × 100 pixels. During a session it becomes a
 compact Stop button, with a visible color change when connected and 16 pixels
 of extra touch padding. Cyan user captions and sand assistant captions use
-28-pixel Roboto in a fixed rectangle inside the circle. A full page clears and
+28-pixel Roboto with a [Chinese and Japanese fallback](../common/fonts/README.md)
+inside the circle. A full page clears and
 continues from the top. After stopping, the screen shows model names, voice
 seconds, and backend token usage.
 

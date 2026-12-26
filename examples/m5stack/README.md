@@ -27,9 +27,9 @@ Connection progress and errors appear under the title. Both button sizes retain
 10 pixels of additional invisible touch padding.
 Cyan user captions and gold assistant captions fill a fixed page, then clear
 and continue from the top. At session end, the screen shows model names, voice
-seconds, and backend token counts. Captions preserve characters available in the
-22-pixel [Roboto font](../common/fonts/README.md) and simplify unsupported Unicode
-with the shared ASCII fallback. The original SDK transcript remains intact.
+seconds, and backend token counts. Captions use 22-pixel Roboto with a
+[Chinese and Japanese fallback](../common/fonts/README.md). Unsupported
+characters simplify to ASCII where possible. The original SDK transcript remains intact.
 
 ## Build and flash
 

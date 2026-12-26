@@ -1,6 +1,6 @@
 #include "Board.hpp"
 #include "CaptionText.hpp"
-#include "LiveFonts.h"
+#include "CaptionFont.hpp"
 #include "TranscriptPage.hpp"
 #include "UsageSummary.hpp"
 #include "bsp/esp32_s3_touch_amoled_1_75.h"
@@ -20,7 +20,7 @@ namespace {
 // This rectangle stays inside the round glass, including its four corners.
 // Fixed-width pagination avoids reflow and scrolling during streamed replies.
 constexpr int CONTENT_HEIGHT = 276, LINE_WIDTH = 306;
-const lv_font_t *caption_font = &live_font_28;
+const auto *caption_font = &live_caption_view::transcript_font<live_font_28>();
 bool control_large = false;
 lv_obj_t *welcome, *status_label, *captions, *usage, *button, *button_text;
 lv_obj_t *lines[10], *dots[10], *values[live_usage_view::ROW_COUNT];
@@ -57,9 +57,7 @@ lv_obj_t *label(lv_obj_t *parent, int x, int y, int w, uint32_t color) {
   return obj;
 }
 bool glyph(uint32_t codepoint) {
-  lv_font_glyph_dsc_t dsc{};
-  return caption_font->get_glyph_dsc(caption_font, &dsc, codepoint, 0) &&
-         !dsc.is_placeholder;
+  return live_caption_view::has_glyph(caption_font, codepoint);
 }
 void press(lv_event_t *) {
   live_esp32_status_t state{};

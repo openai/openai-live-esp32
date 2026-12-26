@@ -1,6 +1,6 @@
 #include "Board.hpp"
 #include "CaptionText.hpp"
-#include "LiveFonts.h"
+#include "CaptionFont.hpp"
 #include "TranscriptPage.hpp"
 #include "UsageSummary.hpp"
 #include "bsp/m5stack_core_s3.h"
@@ -23,7 +23,7 @@ namespace board {
 namespace {
 constexpr int CONTENT_HEIGHT = 176, LINE_WIDTH = 292;
 constexpr uint32_t STANDBY_COLOR = 0xC1AE88;
-const lv_font_t *caption_font = &live_font_22;
+const auto *caption_font = &live_caption_view::transcript_font<live_font_22>();
 bool control_large = false, hardware_key = false;
 lv_obj_t *power_hint;
 uint32_t hint_color = UINT32_MAX;
@@ -114,9 +114,7 @@ lv_obj_t *label(lv_obj_t *parent, int x, int y, int w, uint32_t color) {
   return obj;
 }
 bool glyph(uint32_t codepoint) {
-  lv_font_glyph_dsc_t dsc{};
-  return caption_font->get_glyph_dsc(caption_font, &dsc, codepoint, 0) &&
-         !dsc.is_placeholder;
+  return live_caption_view::has_glyph(caption_font, codepoint);
 }
 void press(lv_event_t *) {
   ++button_actions;

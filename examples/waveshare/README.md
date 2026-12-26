@@ -31,7 +31,7 @@ of additional invisible touch padding.
 The launcher's clock/status strip and white bottom gesture indicator are hidden
 while the app is open. The bottom navigation gesture remains available; the
 indicator returns in the launcher and other apps.
-Captions keep Unicode characters covered by the bundled font and fall back to
+Captions use Roboto with a Chinese and Japanese fallback. They use
 readable ASCII (or `?`) for unsupported characters. The SDK keeps the original
 transcript. See [font coverage and regeneration](fonts/README.md).
 Captions fill a fixed page
@@ -147,7 +147,7 @@ compatibility patch. It does not modify your ESP-IDF installation. `LIVE_PEER_DE
 The vendor Xiaozhi assistant is excluded from this example. Preparation skips its
 source and prompt audio, removes old copies from reused caches, and removes its
 `xiaozhi-fonts` dependency and filesystem font. Live Voice uses the shared Roboto
-fonts; the other launcher apps, including Settings, remain available. ESP-IDF
+and Droid Sans Fallback fonts. Other launcher apps remain available. ESP-IDF
 removes the unused managed dependencies when it resolves the updated project.
 The build rejects a dependency graph that reintroduces Xiaozhi or its font package.
 
@@ -249,7 +249,7 @@ printf 'live status\n' >> "$HOME/.cache/openai-live-esp32/private/commands"
 | `live jitter-test` | Six-second local Opus/speaker test with injected packet delays; no API call |
 | `live playout-on`, `live playout-off` | Enable/disable the 120 ms priming reserve for the next session or test |
 | `live captions-test` | Animate local synthetic captions for 30 seconds; can run during a call without sending the text to the API |
-| `live glyphs-test` | Check and display quotes, accents, punctuation, and ASCII fallback on three local sample pages |
+| `live glyphs-test` | Check quotes, accents, punctuation, Chinese and Japanese (when enabled), and ASCII fallback locally |
 | `live peer-test` | Five local WebRTC init/offer/destroy/shutdown cycles; logs heap/task counts without signaling or audio |
 
 To save an actual screen image, send `live screenshot`, wait for `LVGL_END` in

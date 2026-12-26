@@ -28,7 +28,8 @@ not depend on Espressif's restricted peer or audio libraries.
 | Waveshare launcher and round-board adapter (decoder disabled) | `78e13f852929c2ab4f9d5e0ad1c50ea378dbf2b4` | [Apache-2.0](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.8/blob/78e13f852929c2ab4f9d5e0ad1c50ea378dbf2b4/LICENSE); nested components and assets retain their own notices |
 | Waveshare board components | `30d0ac3b8b6b27ebd402c5852819cbe0dab92749` | [Apache-2.0](https://github.com/waveshareteam/Waveshare-ESP32-components/blob/30d0ac3b8b6b27ebd402c5852819cbe0dab92749/LICENSE) |
 | WAV file player | `chmorgan/esp-audio-player` 1.1.0, `3cfeb3459e6c9be8055b507f520b2f5e8800b742` | [Apache-2.0](https://github.com/chmorgan/esp-audio-player/blob/3cfeb3459e6c9be8055b507f520b2f5e8800b742/LICENSE); modified to remove Helix MP3 resolution/linking and disable MP3 playback |
-| Shared Roboto bitmap fonts (both Waveshare examples and M5Stack) | Roboto 2 `v2.138`, `Roboto-Medium.ttf` from `roboto-unhinted.zip` | [Apache-2.0](examples/common/fonts/LICENSE), copyright 2011 Google Inc.; [NOTICE](examples/common/fonts/NOTICE), [source and SHA-256 pins](examples/common/fonts/README.md) |
+| Chinese and Japanese captions (both Waveshare boards, CoreS3, StackChan, Mosaico) | Droid Sans Fallback 1.00c, AOSP `android-4.4_r1`, fetched and rasterized at build time using LVGL's bundled stb_truetype (public domain option) | [Apache-2.0](examples/common/fonts/LICENSE), [NOTICE](examples/common/fonts/NOTICE), [source, hash and coverage](examples/common/fonts/README.md#chinese-and-japanese-captions) |
+| Shared Roboto bitmap fonts (display examples) | Roboto 2 `v2.138`, `Roboto-Medium.ttf` from `roboto-unhinted.zip` | [Apache-2.0](examples/common/fonts/LICENSE), copyright 2011 Google Inc.; [NOTICE](examples/common/fonts/NOTICE), [source and SHA-256 pins](examples/common/fonts/README.md) |
 | ESP-IDF | `v5.5.6` | [Apache-2.0 and component-specific licenses](https://github.com/espressif/esp-idf/tree/v5.5.6) |
 
 `tools/prepare_voice.py` applies an integration overlay to the pinned sources.
@@ -38,11 +39,10 @@ and license headers remain intact. Modified source, configuration, and build
 files carry an OpenAI modification notice. The Apache-2.0 license is included in
 [`LICENSES/Apache-2.0.txt`](LICENSES/Apache-2.0.txt).
 
-The generated Roboto bitmap fonts are shipped as C source under Apache-2.0; the
-TTF and converter are not required for normal builds. These notices cover our
-Live Voice fonts, not separately downloaded launcher/LVGL fonts. Those may still
-include OFL-licensed Montserrat and other assets with their own terms; this
-change does not make the complete vendor firmware OFL-free.
+The generated Roboto bitmap fonts ship as C source under Apache-2.0.
+The build downloads Droid Sans Fallback and generates its bitmaps locally.
+Other launcher and LVGL fonts, including OFL-licensed Montserrat, retain
+their separate terms.
 
 ## M5Stack CoreS3 LITE integration
 
@@ -86,7 +86,7 @@ No vendor board sources, launcher, Xiaozhi fonts, or media are copied here.
 
 The adapter resolves FreeType and image/filesystem dependencies even though this
 app disables optional FreeType, decoder, filesystem, button, and knob integration.
-It uses the committed bitmap fonts and does not load runtime fonts or media.
+It embeds the shared caption bitmaps and loads no external fonts or media at runtime.
 FreeType acknowledgement: portions of any build using FreeType are copyright
 of the FreeType Project (https://www.freetype.org/); all rights reserved.
 These downloaded components retain their upstream notices in the external build
