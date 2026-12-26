@@ -32,12 +32,25 @@ typedef struct {
   char sent[2048];
   char event[512];
   char type[128];
+  size_t event_allocations;
 } fixture_t;
 
 /* Keep large work buffers off the microcontroller task stack. Tests serialize.
  */
-static char buffer[LIVE_MAX_JSON_BYTES + 1];
+static char buffer[LIVE_MAX_EVENT_BYTES + 1];
 static char sdp_buffer[LIVE_MAX_SDP_BYTES + 1];
+
+/* Live cJSON allocations while a test installs these hooks. */
+static size_t allocations;
+static void *count_malloc(size_t size) {
+  void *result = malloc(size);
+  allocations += result != NULL;
+  return result;
+}
+static void count_free(void *pointer) {
+  allocations -= pointer != NULL;
+  free(pointer);
+}
 
 #define CHECK(condition)                                                       \
   do {                                                                         \
@@ -66,6 +79,7 @@ static void on_event(void *context, const char *type, const char *json,
                      size_t length) {
   fixture_t *f = context;
   ++f->events;
+  f->event_allocations = allocations;
   snprintf(f->type, sizeof(f->type), "%s", type);
   size_t count = length < sizeof(f->event) - 1 ? length : sizeof(f->event) - 1;
   memcpy(f->event, json, count);
@@ -358,11 +372,52 @@ static int test_resource_bounds(void) {
   memset(buffer + offset + 31, ']', 31);
   buffer[offset + 62] = '}';
   CHECK(live_session_receive(f.session, buffer, offset + 63) == LIVE_OK);
-  memset(buffer + offset + 63, ' ', LIVE_MAX_JSON_BYTES - offset - 63);
-  CHECK(live_session_receive(f.session, buffer, LIVE_MAX_JSON_BYTES) ==
+  memset(buffer + offset + 63, ' ', LIVE_MAX_EVENT_BYTES - offset - 63);
+  CHECK(live_session_receive(f.session, buffer, LIVE_MAX_EVENT_BYTES) ==
         LIVE_OK);
 cleanup:
   live_session_destroy(f.session);
+  return failed;
+}
+
+static int test_large_event(void) {
+  int failed = 0;
+  fixture_t f = {0};
+  cJSON_Hooks hooks = {count_malloc, count_free};
+  allocations = 0;
+  cJSON_InitHooks(&hooks);
+  CHECK(!make_waiting(&f));
+  CHECK(receive(&f, started) == LIVE_OK);
+  // A delegated web search can return far more text than the signaling limit.
+  const char prefix[] =
+      "{\"type\":\"response.event\",\"event\":{\"type\":\"response.completed\","
+      "\"response\":{\"id\":\"r\",\"output_text\":\"";
+  const char suffix[] = "\"}}}";
+  const size_t size = 40000;
+  memset(buffer, 'x', size);
+  memcpy(buffer, prefix, strlen(prefix));
+  memcpy(buffer + size - strlen(suffix), suffix, strlen(suffix));
+  const size_t idle = allocations;
+  CHECK(live_session_receive(f.session, buffer, size) == LIVE_OK);
+  CHECK(f.events == 2 && !strcmp(f.type, "response.event"));
+  // The callback parses the event again. The core must not hold its own copy.
+  CHECK(f.event_allocations == idle && allocations == idle);
+  // The larger limit covers events only, not signaling or outgoing items.
+  live_session_destroy(f.session);
+  f = (fixture_t){0};
+  CHECK(create(&f) == LIVE_OK);
+  CHECK(live_session_offer(f.session, offer_sdp, buffer, sizeof(buffer)) ==
+        LIVE_OK);
+  memset(buffer, ' ', LIVE_MAX_JSON_BYTES + 1);
+  memcpy(buffer, answer, strlen(answer));
+  CHECK(live_session_answer(f.session, 201, buffer, LIVE_MAX_JSON_BYTES + 1,
+                            sdp_buffer,
+                            sizeof(sdp_buffer)) == LIVE_LIMIT_EXCEEDED);
+  CHECK(live_session_answer(f.session, 201, buffer, LIVE_MAX_JSON_BYTES,
+                            sdp_buffer, sizeof(sdp_buffer)) == LIVE_OK);
+cleanup:
+  live_session_destroy(f.session);
+  cJSON_InitHooks(NULL);
   return failed;
 }
 
@@ -638,6 +693,7 @@ int live_run_tests(bool verbose) {
       {"forward compatible events", test_forward_compatible_events},
       {"invalid messages", test_invalid_messages},
       {"resource bounds", test_resource_bounds},
+      {"large event", test_large_event},
       {"send failure and disconnect", test_send_failure_and_disconnect},
       {"server initiated close", test_server_initiated_close},
       {"callback reentry", test_callback_reentry},

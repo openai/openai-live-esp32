@@ -231,7 +231,8 @@ not zero. Model names start from configuration and update from server events.
 
 | Item | SDK limit |
 | --- | --- |
-| Incoming JSON | 16 KiB, 32 nesting levels |
+| Incoming event | 64 KiB, 32 nesting levels |
+| Signaling and outgoing JSON | 16 KiB, 32 nesting levels |
 | SDP | 8 KiB |
 | Session ID and event type | 127 bytes |
 | Instructions | 4,096 bytes |
