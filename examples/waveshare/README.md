@@ -350,7 +350,8 @@ that connection, or finishes its in-flight handshake; without a usable warm
 connection it connects normally. `live timing` reports readiness and whether
 the last session reused the connection. Startup times still begin at Start.
 
-Warm connections are replaced after 45 seconds or when the peer closes them.
+Warm connections are replaced after 10 seconds or when the peer closes them.
+Replacement stops after five idle minutes, and the next session starts it again.
 Failed warmups back off for five seconds. Wi-Fi changes and leaving the app
 invalidate the cache. The TLS/HTTP resources are freed before audio starts;
 warmup resumes after Stop. This improves tap-to-session latency when there is

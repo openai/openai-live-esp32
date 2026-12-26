@@ -176,7 +176,9 @@ void live_esp32_mute(bool muted);
  * configuration, without activating ICE. Disable when leaving the voice UI.
  * Call network_changed on each IP acquisition/change and loss, even if a rapid
  * reconnect returns to the same IP. Both calls are nonblocking and may precede
- * init. Start remains usable while warmup is pending or unavailable. */
+ * init. Start remains usable while warmup is pending or unavailable. TLS
+ * warmup stops after five minutes without a session, a network change or
+ * another live_esp32_preconnect(true) call. */
 void live_esp32_preconnect(bool enabled);
 void live_esp32_network_changed(bool available);
 void live_esp32_status(live_esp32_status_t *status);
