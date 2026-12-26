@@ -40,7 +40,6 @@ python tools/prepare_mosaico.py \
   --key-file "$HOME/.config/openai-live-esp32/api-key" \
   --wifi-file "$HOME/.config/openai-live-esp32/wifi.json"
 export LIVE_VOICE_PRIVATE_DIR="$HOME/.cache/openai-live-mosaico/private"
-export LIVE_PEER_DEPS_DIR="$HOME/.cache/openai-live-mosaico/vendor/peer"
 idf.py --preview -C examples/mosaico build
 ```
 
