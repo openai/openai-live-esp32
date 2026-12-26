@@ -11,6 +11,13 @@ constexpr const char *glyph_samples[] = {
     "“Quotes” ‘apostrophes’ …\n"
     "en–dash em—dash −minus\n"
     "€10 · £5 · 20 °C → 68 °F",
+#ifdef LIVE_CJK_SIZE
+    "你好，世界！這是測試。\n"
+    "中文语音字幕测试。\n"
+    "こんにちは、世界！\n"
+    "日本語のテストです。\n"
+    "ESP32 とカメラ",
+#endif
     "Non-breaking: a\u00a0b a\u202fb\n"
     "Hyphens: a‐b a‑b\n"
     "Guillemets: «oui» ‹yes›\n"

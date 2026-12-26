@@ -7,3 +7,7 @@ idf_component_register(SRCS "main.cpp" "Audio.cpp" "Camera.cpp" "Hardware.cpp" "
         usb_hs_console esp_driver_jpeg esp_wifi esp_event esp_netif nvs_flash
         esp_app_format esp_psram espressif__cjson mbedtls)
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
+
+set(cjk_size 28)
+set(cjk_bits 2)
+include("../../common/fonts/Cjk.cmake")

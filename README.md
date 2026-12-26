@@ -155,6 +155,12 @@ here. These are **illustrative, working example apps**: use one on its named
 device to get started, or adapt its board drivers and controls for your own
 project. The same core SDK supports these integrations.
 
+**Chinese and Japanese captions** are enabled by default on both Waveshare
+boards, CoreS3, StackChan and Mosaico. Rebuild and flash to update existing
+devices. The first build downloads a pinned font and uses a native C compiler
+to create the [caption bitmaps](examples/common/fonts/README.md). Pass
+`-DLIVE_CJK=OFF` to `idf.py` for a smaller firmware image.
+
 The ESP-IDF adapter targets dual-core **ESP32-S3 boards with PSRAM** and
 the **ESP32-S31 Mosaico**. S3 examples use IDF 5.5.6; Mosaico uses a separate
 pinned IDF 6.2 preview toolchain.
@@ -210,7 +216,7 @@ The example uses `gpt-live-1.2` for voice. Model availability and API usage char
 depend on your account. Model names can be configured at build time.
 The launcher retains its other apps, including Settings, but excludes the vendor
 Xiaozhi assistant and its separate font, emoji, prompt-audio, and speech-model
-dependencies. Live Voice uses the shared Roboto fonts.
+dependencies. Live Voice uses the shared Roboto and Droid Sans Fallback fonts.
 
 **[Build, configure, and flash the Waveshare app →](examples/waveshare/README.md)**
 
@@ -312,9 +318,9 @@ Original SDK/example code and locally maintained portable transport changes are
 provided under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for
 attribution.
 The portable WebRTC package retains libpeer's MIT attribution and uses separately
-licensed cryptographic and SCTP dependencies. The shared UI fonts use Apache-2.0 Roboto 2.138;
-[font provenance](examples/common/fonts/README.md) includes the exact source and
-regeneration steps. Downloaded launcher/LVGL fonts retain their separate terms. All five ESP-IDF examples use an audio codec with
+licensed cryptographic and SCTP dependencies. The shared UI fonts use Apache-2.0
+Roboto 2.138 and Droid Sans Fallback. See the [font sources and build steps](examples/common/fonts/README.md).
+Downloaded launcher and LVGL fonts retain their separate terms. The device examples use an audio codec with
 Espressif-only terms; Waveshare and M5Stack also resolve other restricted
 components. Those terms do not apply to the standalone portable transport.
 See [third-party notices](THIRD_PARTY_NOTICES.md)

@@ -17,8 +17,10 @@ wrapper from Chris Morgan and contributors. Upstream source notices are
 preserved in the downloaded sources and modified files are identified.
 ESP-IDF and the launcher include components with separate license terms.
 
-The shared UI fonts derive from Roboto Medium 2.138:
-Copyright 2011 Google Inc. All Rights Reserved.
+The shared UI fonts derive from Roboto Medium 2.138 and Droid Sans Fallback 1.00c.
+Roboto copyright 2011 Google Inc. All Rights Reserved.
+Droid Sans Fallback digitized data copyright Google Corporation © 2006.
+Copyright (c) 2005-2008, The Android Open Source Project
 Modified by OpenAI: subset and rasterized for LVGL under Apache-2.0.
 See examples/common/fonts/LICENSE, NOTICE, and README.md.
 Downloaded launcher/LVGL fonts retain their separate licenses and notices.

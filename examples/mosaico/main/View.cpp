@@ -1,6 +1,6 @@
 #include "Board.hpp"
 #include "CaptionText.hpp"
-#include "LiveFonts.h"
+#include "CaptionFont.hpp"
 #include "TranscriptPage.hpp"
 #include "UsageSummary.hpp"
 #include "bsp/esp_mosaico.h"
@@ -22,7 +22,7 @@ static_assert(LVGL_VERSION_MAJOR == 9 && LVGL_VERSION_MINOR == 5 &&
 namespace board {
 namespace {
 constexpr int CONTENT_HEIGHT = 300, LINE_WIDTH = 404;
-const lv_font_t *caption_font = &live_font_36;
+const auto *caption_font = &live_caption_view::transcript_font<live_font_36>();
 bool control_large = false;
 uint32_t control_color = UINT32_MAX;
 struct DisplayProfile {
@@ -75,9 +75,7 @@ lv_obj_t *label(lv_obj_t *parent, int x, int y, int w, uint32_t color) {
   return obj;
 }
 bool glyph(uint32_t codepoint) {
-  lv_font_glyph_dsc_t dsc{};
-  return caption_font->get_glyph_dsc(caption_font, &dsc, codepoint, 0) &&
-         !dsc.is_placeholder;
+  return live_caption_view::has_glyph(caption_font, codepoint);
 }
 void press(lv_event_t *) {
   ESP_LOGI("MosaicoView", "Touch Start/Stop pressed");

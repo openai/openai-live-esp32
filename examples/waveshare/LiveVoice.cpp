@@ -1,7 +1,7 @@
 #include "LiveVoice.hpp"
 #include "CaptionSamples.hpp"
 #include "CaptionText.hpp"
-#include "LiveFonts.h"
+#include "CaptionFont.hpp"
 #include "ScreenMirror.hpp"
 #include "UsageSummary.hpp"
 #include "WifiProfiles.hpp"
@@ -30,14 +30,10 @@ constexpr uint32_t background = 0x000000, foreground = 0xF0F0ED;
 constexpr uint32_t muted = 0xA0A4A9, user_color = 0x8EDCE9,
                    assistant_color = 0xEDCA93;
 constexpr int rail_gutter = 18, caption_line_space = 0, caption_turn_gap = 4;
-const lv_font_t &caption_font = live_font_36;
+const auto &caption_font = live_caption_view::transcript_font<live_font_36>();
 
 bool caption_glyph(uint32_t codepoint) {
-  lv_font_glyph_dsc_t dsc{};
-  // Probe this static subset directly so an unsupported character does not
-  // produce a missing-glyph warning on every streaming snapshot.
-  return caption_font.get_glyph_dsc(&caption_font, &dsc, codepoint, 0) &&
-         !dsc.is_placeholder;
+  return live_caption_view::has_glyph(&caption_font, codepoint);
 }
 
 uint32_t speaker_color(live_speaker_t speaker) {
@@ -545,8 +541,10 @@ void LiveVoice::refresh() {
     // active voice session. Synthetic text never enters the API conversation.
     static const char *words[] = {"A ",    "smooth ",  "display ",  "keeps ",
                                   "each ", "caption ", "readable. "};
+    constexpr unsigned sample_ms =
+        30000 / std::size(live_caption_view::glyph_samples);
     const unsigned step = (30000 - (caption_test_until_ - tick)) /
-                          (caption_glyph_test_ ? 10000 : 100);
+                          (caption_glyph_test_ ? sample_ms : 100);
     if (step != caption_test_step_) {
       caption_test_step_ = step;
       if (caption_glyph_test_) {

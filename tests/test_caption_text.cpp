@@ -1,5 +1,6 @@
 #include "CaptionText.hpp"
 #include "TranscriptPage.hpp"
+#include "fonts/CjkLayout.h"
 #include "transcript.hpp"
 #include <cassert>
 #include <string>
@@ -21,6 +22,46 @@ int main() {
          "Cafe creme brulee naive AEsir Strasse OEuvre Lodz");
   assert(simplified("a\u00a0b\u202fc\td\u2009e\u2028f") == "a b c d e\nf");
   assert(simplified("cafe\u0301 🐟\ufe0f 👩\u200d💻 中文") == "cafe ? ?? ??");
+
+  // Verify coverage against the same dense map as the on-device fallback.
+  int slots = 0;
+  for (unsigned c = 0; c <= 0xFFFF; ++c) {
+    const int index = cjk_index(c);
+    if (index >= 0) {
+      assert(index == slots);
+      ++slots;
+    }
+  }
+  assert(slots == 21285);
+  assert(cjk_index(0x3004) < 0 && cjk_index(0x3097) < 0);
+  assert(cjk_index(0x9FA6) < 0 && cjk_index(0x13000) < 0);
+  char captions[] = "ESP32 你好！这是语音测试。繁體中文、日本語のテストです。ヴァイオリン🐟";
+  live_caption_view::simplify(captions, sizeof(captions),
+                              [](uint32_t c) { return cjk_index(c) >= 0; });
+  assert(std::string(captions) ==
+         "ESP32 你好！这是语音测试。繁體中文、日本語のテストです。ヴァイオリン?");
+
+  // Stream whole three-byte characters through a two-character, one-line
+  // viewport. A new page must start at the next scalar even after a repeat.
+  live_transcript_t chinese{};
+  live_caption_view::Page short_page;
+  auto refresh = [&] {
+    auto display = chinese;
+    live_caption_view::simplify(display,
+                                [](uint32_t c) { return cjk_index(c) >= 0; });
+    short_page.update(display, 24, 24, 0, 0, [](const char *s) {
+      return std::min(size_t(6), std::strlen(s));
+    });
+  };
+  live_captions::append(chinese, LIVE_SPEAKER_USER, "你好", 0, 0);
+  refresh();
+  assert(std::string(short_page.blocks[0].text) == "你好");
+  live_captions::append(chinese, LIVE_SPEAKER_USER, "世界", 0, 0);
+  refresh();
+  refresh();
+  assert(short_page.clears == 1);
+  assert(std::string(short_page.blocks[0].text) == "世界");
+  assert(std::string(chinese.blocks[0].text) == "你好世界");
 
   // Keep actual glyphs when the font provides them; simplify only the rest.
   char mixed[] = "“Café”—🐟";

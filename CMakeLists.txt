@@ -45,7 +45,7 @@ target_include_directories(transcript_page_tests PRIVATE components/live_esp32 c
 target_compile_options(transcript_page_tests PRIVATE -Wall -Wextra -Werror -Wpedantic -UNDEBUG)
 add_test(NAME transcript_page COMMAND transcript_page_tests)
 add_executable(caption_text_tests tests/test_caption_text.cpp)
-target_include_directories(caption_text_tests PRIVATE components/live_esp32 components/live_esp32/include examples/waveshare)
+target_include_directories(caption_text_tests PRIVATE components/live_esp32 components/live_esp32/include examples/common)
 target_compile_options(caption_text_tests PRIVATE -Wall -Wextra -Werror -Wpedantic -UNDEBUG)
 add_test(NAME caption_text COMMAND caption_text_tests)
 add_executable(playout_tests tests/test_playout.cpp)
