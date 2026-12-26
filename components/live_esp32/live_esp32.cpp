@@ -1308,7 +1308,6 @@ void run_session() {
            (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
            uxTaskGetNumberOfTasks());
   failed = false;
-  muted = false;
   connected = false;
   channel_open = false;
   first_audio_received = false;
@@ -1955,6 +1954,12 @@ esp_err_t live_esp32_start(void) {
   if (!initialized || !starting.compare_exchange_strong(expected, true))
     return ESP_ERR_INVALID_STATE;
   stop = false;
+  // Reset here, not when the controller picks up the request. It can still be
+  // preparing a connection, and a mute accepted meanwhile must hold.
+  muted = false;
+  portENTER_CRITICAL(&status_lock);
+  status.muted = false;
+  portEXIT_CRITICAL(&status_lock);
   test_audio = false;
   test_jitter = false;
   test_peer = false;
