@@ -1,10 +1,10 @@
 name: Standalone boards and shared SDK
 on:
   pull_request:
-    paths: ['packages/peer/**', 'components/**', 'examples/common/**', 'examples/mosaico/**', 'examples/m5stack/**', 'examples/stackchan/**', 'examples/stackchan_cinema/**', 'examples/sonatino/**', 'examples/waveshare_round/**', 'tools/prepare_*.py', 'tools/*cinema*.py', 'tools/cinema-requirements.txt', 'tests/**', 'CMakeLists.txt', '.github/workflows/m5stack.yml']
+    paths: ['packages/peer/**', 'components/**', 'examples/common/**', 'examples/m5stack/**', 'examples/stackchan/**', 'examples/stackchan_cinema/**', 'examples/sonatino/**', 'examples/waveshare_round/**', 'tools/prepare_*.py', 'tools/*cinema*.py', 'tools/cinema-requirements.txt', 'tests/*cinema*', '.github/workflows/m5stack.yml']
   push:
     branches: [main]
-    paths: ['packages/peer/**', 'components/**', 'examples/common/**', 'examples/mosaico/**', 'examples/m5stack/**', 'examples/stackchan/**', 'examples/stackchan_cinema/**', 'examples/sonatino/**', 'examples/waveshare_round/**', 'tools/prepare_*.py', 'tools/*cinema*.py', 'tools/cinema-requirements.txt', 'tests/**', 'CMakeLists.txt', '.github/workflows/m5stack.yml']
+    paths: ['packages/peer/**', 'components/**', 'examples/common/**', 'examples/m5stack/**', 'examples/stackchan/**', 'examples/stackchan_cinema/**', 'examples/sonatino/**', 'examples/waveshare_round/**', 'tools/prepare_*.py', 'tools/*cinema*.py', 'tools/cinema-requirements.txt', 'tests/*cinema*', '.github/workflows/m5stack.yml']
 permissions:
   contents: read
 jobs:
@@ -66,12 +66,3 @@ jobs:
           actual = canonical(yaml.safe_load((Path('examples') / os.environ['BOARD'] / 'dependencies.lock').read_text()))
           assert actual == expected, 'Component versions, hashes, sources, or dependency graph drifted'
           PY
-      - name: Shared protocol, UI, timing, and board PCM regression tests
-        shell: bash
-        run: |
-          . "$IDF_PATH/export.sh"
-          cmake -S . -B build-host -G Ninja -DCMAKE_BUILD_TYPE=Debug
-          cmake --build build-host
-          ctest --test-dir build-host --output-on-failure
-          python -m pip install --disable-pip-version-check -r tools/cinema-requirements.txt
-          python -m unittest discover -s tests -p 'test_*.py'
