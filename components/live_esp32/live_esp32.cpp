@@ -1197,7 +1197,7 @@ bool prepare_transport(uint32_t network) {
   cfg.wake_on_speech = config.wake_on_speech;
   cfg.idle_timeout_s = config.idle_timeout_s;
   cfg.responses_tools_json = tools_json.empty() ? nullptr : tools_json.c_str();
-  cfg.voice = "marin";
+  cfg.voice = config.voice ? config.voice : "marin";
   cfg.instructions =
       config.responses_web_search
           ? "You are a friendly voice assistant on a small handheld device. "
@@ -1877,6 +1877,8 @@ esp_err_t live_esp32_init(const live_esp32_config_t *cfg) {
     return ESP_ERR_INVALID_ARG;
   if (cfg->greeting &&
       (!*cfg->greeting || strlen(cfg->greeting) > LIVE_MAX_COMMENTARY_BYTES))
+    return ESP_ERR_INVALID_ARG;
+  if (cfg->voice && (!*cfg->voice || strlen(cfg->voice) > 63))
     return ESP_ERR_INVALID_ARG;
   if (cfg->playout_buffer_ms &&
       !live_audio::Prebuffer::valid_delay(cfg->playout_buffer_ms))
