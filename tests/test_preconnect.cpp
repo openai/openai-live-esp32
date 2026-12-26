@@ -29,7 +29,29 @@ struct FakeTls {
 using Cache = live_https::Preconnect<FakeTls>;
 using State = Cache::State;
 
+// Poll an idle device like the controller does, with a 500 ms handshake.
+static int warmups(Cache &cache, int64_t from, int64_t to) {
+  const int before = cache.transport.begins;
+  for (int64_t now = from; now < to;) {
+    cache.transport.progress =
+        cache.state == State::Connecting && now - cache.started_at >= 500;
+    cache.idle(now, 1, true);
+    now += cache.state == State::Connecting ? 20 : 250;
+  }
+  return cache.transport.begins - before;
+}
+
 int main() {
+  // An unattended device keeps a socket warm, then stops opening new ones.
+  constexpr int64_t hour = 60 * 60 * 1000;
+  Cache unattended;
+  const int first = warmups(unattended, 0, Cache::IDLE_LIMIT_MS);
+  assert(first > 1);
+  assert(warmups(unattended, Cache::IDLE_LIMIT_MS + 20, hour) == 0);
+  assert(unattended.state == State::Empty);
+  unattended.touch(hour); // A session ended, or the application re-enabled it.
+  assert(warmups(unattended, hour, 2 * hour) == first);
+
   live_https::Ticket ticket;
   assert(!ticket.usable(1, 123, 0));
   ticket.set(1, 4000, 100);

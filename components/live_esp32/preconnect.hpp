@@ -12,6 +12,9 @@ public:
   // probe and POST, after which retrying could create a duplicate session.
   static constexpr int64_t TIMEOUT_MS = 30000, MAX_AGE_MS = 10000,
                            RETRY_MS = 5000;
+  // Each warm socket lasts MAX_AGE_MS, so an unattended device would repeat the
+  // handshake for as long as it has power. Stop once nothing has used it.
+  static constexpr int64_t IDLE_LIMIT_MS = 5 * 60 * 1000;
   Transport transport;
   State state = State::Empty;
   int64_t started_at = 0, ready_at = 0;
@@ -20,11 +23,14 @@ public:
     transport.close();
     state = State::Empty;
   }
+  // Restart the idle limit after the application or a session shows activity.
+  void touch(int64_t now) { idle_since_ = now; }
   void validate(int64_t now, uint32_t network, bool enabled) {
     if (network != network_) {
       clear();
       network_ = network;
       retry_at_ = 0;
+      touch(now);
     }
     if (!enabled || !(network & 1u)) {
       clear();
@@ -50,7 +56,8 @@ public:
     validate(now, network, enabled);
     if (!enabled || !(network & 1u))
       return;
-    if (state == State::Empty && now >= retry_at_) {
+    if (state == State::Empty && now >= retry_at_ &&
+        now - idle_since_ < IDLE_LIMIT_MS) {
       started_at = now;
       if (!transport.begin()) {
         retry_at_ = now + RETRY_MS;
@@ -71,6 +78,6 @@ public:
 
 private:
   uint32_t network_ = 0;
-  int64_t retry_at_ = 0;
+  int64_t retry_at_ = 0, idle_since_ = 0;
 };
 } // namespace live_https

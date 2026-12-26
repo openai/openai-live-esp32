@@ -60,6 +60,7 @@ std::atomic<bool> test_jitter{false}, playout_buffer_enabled{true};
 std::atomic<bool> test_burst{false};
 std::atomic<bool> test_peer{false};
 std::atomic<bool> request_pending{false}, preconnect_enabled{false};
+std::atomic<bool> preconnect_touched{false};
 // Availability and generation share one atomic so a rapid disconnect/reconnect
 // cannot make a socket from the previous network look current.
 std::atomic<uint32_t> network_generation{0};
@@ -1838,6 +1839,7 @@ void control(void *) {
         audio_diagnostic();
       } else
         run_session();
+      preconnect_touched = true;
     } else {
       vTaskPrioritySet(nullptr, 2);
       if (config.instant_connect && preconnect_enabled) {
@@ -1848,6 +1850,8 @@ void control(void *) {
       if (instant_ready)
         discard_preparation();
       const auto previous = preconnection.state;
+      if (preconnect_touched.exchange(false))
+        preconnection.touch(esp_timer_get_time() / 1000);
       preconnection.idle(esp_timer_get_time() / 1000, network_generation.load(),
                          preconnect_enabled.load() && !config.exchange_sdp);
       if (preconnection.state == PreconnectState::Ready &&
@@ -2024,8 +2028,10 @@ void live_esp32_preconnect(bool enabled) {
   // even when both requests arrive before the controller next runs.
   if (!enabled && preconnect_enabled.exchange(false))
     network_generation.fetch_add(2u);
-  else if (enabled)
+  else if (enabled) {
     preconnect_enabled = true;
+    preconnect_touched = true;
+  }
   if (initialized)
     xSemaphoreGive(control_wake);
 }
