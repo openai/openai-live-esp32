@@ -104,4 +104,9 @@ int main() {
   page.update(source, 34, 10, 2, 3, next_line);
   assert(page.count == 1 && std::string(page.blocks[0].text) == "reply");
   assert(page.blocks[0].speaker == LIVE_SPEAKER_ASSISTANT);
+
+  // An out-of-range block count is clamped to LIVE_TRANSCRIPT_BLOCKS.
+  live_captions::clear(source);
+  source.count = LIVE_TRANSCRIPT_BLOCKS + 2;
+  page.update(source, 40, 10, 0, 0, next_line);
 }

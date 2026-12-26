@@ -24,7 +24,9 @@ public:
       std::memset(seen_, 0, sizeof(seen_));
       generation_ = source.generation;
     }
-    for (unsigned i = 0; i < source.count; ++i) {
+    const unsigned source_count =
+        std::min(source.count, unsigned(LIVE_TRANSCRIPT_BLOCKS));
+    for (unsigned i = 0; i < source_count; ++i) {
       const auto &block = source.blocks[i];
       const size_t length = std::strlen(block.text);
       size_t used = 0;
@@ -52,7 +54,7 @@ public:
       fit(height, line_height, line_space, gap, next_line);
     }
     std::memset(seen_, 0, sizeof(seen_));
-    for (unsigned i = 0; i < source.count; ++i)
+    for (unsigned i = 0; i < source_count; ++i)
       seen_[i] = {source.blocks[i].id, std::strlen(source.blocks[i].text)};
     fit(height, line_height, line_space, gap, next_line);
   }
