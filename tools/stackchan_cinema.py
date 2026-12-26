@@ -233,11 +233,11 @@ def serve(pack, port):
             self.send(b'{"error":"Not found"}', status=404)
 
         def do_POST(self):
-            expected = f"http://127.0.0.1:{port}"
+            expected = f"http://127.0.0.1:{self.server.server_port}"
             if (
                 self.path != "/api/search"
                 or self.headers.get("Origin", expected) != expected
-                or self.headers.get("Content-Type") != "application/json"
+                or self.headers.get_content_type() != "application/json"
             ):
                 return self.send(b'{"error":"Forbidden"}', status=403)
             try:
@@ -253,8 +253,9 @@ def serve(pack, port):
                     status=400,
                 )
 
-    print(f"Silent viewer: http://127.0.0.1:{port}/", flush=True)
-    ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    print(f"Silent viewer: http://127.0.0.1:{server.server_port}/", flush=True)
+    server.serve_forever()
 
 
 def main():
