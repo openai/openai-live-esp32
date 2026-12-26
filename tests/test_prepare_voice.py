@@ -1,9 +1,11 @@
 """Credential and vendor-download checks using ESP-IDF's Python environment."""
 
+import ast
 import hashlib
 import importlib.util
 import io
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -65,7 +67,25 @@ class WifiProfilesTest(unittest.TestCase):
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
             self.assertEqual(private.stat().st_mode & 0o777, 0o700)
             self.assertIn("LIVE_WIFI_PROFILE_COUNT = 1", path.read_text())
-            self.assertIn(json.dumps(networks[0]["ssid"]), path.read_text())
+            self.assertIn(r'{"test\042\134net", "testpass"}', path.read_text())
+
+    def test_header_preserves_credential_bytes(self):
+        # Python bytes and C++ read three-digit octal escapes identically.
+        names = ["plain", 'quote" slash\\ ??/', "caf\u00e9", "\U0001f4f6 1", "tab\t1"]
+        networks = self.load(
+            {"networks": [{"ssid": name, "password": "pass\u00e9wd1"} for name in names]}
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            private = Path(directory) / "private"
+            prepare.write_secrets(private, "fixture-key", networks)
+            header = (private / "live_voice_secrets.h").read_text()
+        self.assertTrue(header.isascii())
+        self.assertNotIn("\\u", header)
+        rows = re.findall(r'^  \{("[^"]*"), ("[^"]*")\},$', header, re.M)
+        self.assertEqual(
+            [tuple(ast.literal_eval("b" + text) for text in row) for row in rows],
+            [(name.encode(), "pass\u00e9wd1".encode()) for name in names],
+        )
 
 
 class VendorNoticesTest(unittest.TestCase):

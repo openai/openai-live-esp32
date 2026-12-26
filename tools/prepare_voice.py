@@ -249,6 +249,18 @@ def load_wifi(path):
     return networks
 
 
+def c_string(value):
+    """Quote text as a C++ literal holding the same UTF-8 bytes.
+
+    JSON escapes are not C++ escapes: a compiler rejects the surrogate pairs JSON
+    uses for emoji. Three-digit octal escapes cannot absorb the next character.
+    """
+    return '"' + "".join(
+        chr(byte) if 0x20 <= byte < 0x7F and byte not in b'"\\?' else f"\\{byte:03o}"
+        for byte in value.encode()
+    ) + '"'
+
+
 def write_secrets(private, key, networks):
     private.mkdir(parents=True, exist_ok=True, mode=0o700)
     private.chmod(0o700)
@@ -264,13 +276,13 @@ def write_secrets(private, key, networks):
     secret_header.write_text(
         "#pragma once\n"
         + "\n".join(
-            f"static constexpr char {name}[] = {json.dumps(value, ensure_ascii=True)};"
+            f"static constexpr char {name}[] = {c_string(value)};"
             for name, value in values.items()
         )
         + "\nstruct LiveWifiProfile { const char *ssid; const char *password; };\n"
         + "static constexpr LiveWifiProfile LIVE_WIFI_PROFILES[] = {\n"
         + "\n".join(
-            "  {" + json.dumps(row["ssid"]) + ", " + json.dumps(row["password"]) + "},"
+            "  {" + c_string(row["ssid"]) + ", " + c_string(row["password"]) + "},"
             for row in rows
         )
         + f"\n}};\nstatic constexpr unsigned LIVE_WIFI_PROFILE_COUNT = {len(networks)};\n"
