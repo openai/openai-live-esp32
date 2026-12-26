@@ -1500,6 +1500,18 @@ void run_session() {
             (unsigned long)s.peer_poll_over_20ms, uxQueueMessagesWaiting(tx),
             uxQueueMessagesWaiting(rx), (unsigned long)s.peer_send_max_us,
             (unsigned long)s.peer_send_over_20ms);
+        PeerConnectionHealth health{};
+        peer_connection_get_health(peer, &health);
+        ESP_LOGI(
+            TAG,
+            "delivery reports=%lu loss_pct=%.1f lost=%ld jitter_ms=%.1f "
+            "consent=%d consent_age_ms=%lu stalled=%d stalls=%lu wifi_queue=%d",
+            (unsigned long)health.audio.reports,
+            health.audio.fraction_lost * 100.f / 256,
+            (long)health.audio.cumulative_lost, health.audio.jitter / 48.f,
+            health.consent_valid, (unsigned long)health.consent_age_ms,
+            health.delivery_stalled, (unsigned long)health.delivery_stalls,
+            int(health.wifi_queue));
         log_playout();
         ESP_LOGI(TAG, "control active_cycle_max_us=%lu active_cycle_slow=%lu",
                  (unsigned long)s.control_cycle_max_us,
