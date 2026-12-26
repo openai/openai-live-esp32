@@ -170,6 +170,8 @@ esp_err_t live_esp32_peer_test(void);
  * tests log timing only. Never emits image bytes during voice playback. */
 esp_err_t live_esp32_photo_test(void);
 void live_esp32_stop(void);
+/* Each accepted start begins unmuted. A mute after that call applies to the
+ * whole session, including while it is still connecting. */
 void live_esp32_mute(bool muted);
 /* Opt-in idle preparation. By default this only warms TLS. With
  * instant_connect, sends an authenticated connection offer including session
