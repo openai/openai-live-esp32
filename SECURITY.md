@@ -8,8 +8,9 @@ not a production credential-provisioning design.
   generates its credential header in an external cache with restrictive permissions.
 - Locally built ELF files, firmware images, object files, and flash backups can
   contain those credentials. Do not upload them to issues, releases, or public storage.
-- USB logs may contain transcripts, network names, session IDs, and API errors.
-  Review and sanitize logs before sharing them.
+- USB logs may contain network names, session IDs, and API errors. They also
+  contain transcripts if you enable `CONFIG_LIVE_ESP32_LOG_TRANSCRIPTS` or run
+  `live transcripts`. Review and sanitize logs before sharing them.
 - Screenshots may contain conversation text. Publish only captures you intend
   to share.
 - Rotate credentials if a device or build artifact is shared unintentionally.
