@@ -609,7 +609,11 @@ void event(void *, const char *type, const char *json, size_t length) {
       portEXIT_CRITICAL(&status_lock);
       if (woke && live_session_state(session) == LIVE_ACTIVE && !stop)
         inference_status();
+#if CONFIG_LIVE_ESP32_LOG_TRANSCRIPTS
       ESP_LOGI(TAG, "%s: %s", type, delta->valuestring);
+#else
+      ESP_LOGI(TAG, "%s: %u bytes", type, unsigned(strlen(delta->valuestring)));
+#endif
     }
     cJSON_Delete(root);
   } else {

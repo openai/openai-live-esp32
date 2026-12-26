@@ -4,3 +4,13 @@ config LIVE_ESP32_HTTPS_PRECONNECT
     select ESP_HTTP_CLIENT_ENABLE_CUSTOM_TRANSPORT
     help
         Enable the transport adapter used by the SDK's opt-in TLS preconnection.
+
+menu "Live voice adapter"
+    config LIVE_ESP32_LOG_TRANSCRIPTS
+        bool "Log transcript text"
+        default n
+        help
+            Write what the user and the assistant say to the console log.
+            When disabled, the log records the event type and text size.
+            live_esp32_transcripts() works in both cases.
+endmenu
