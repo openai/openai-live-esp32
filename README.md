@@ -14,6 +14,8 @@ on supported ESP32 boards. The project has two parts.
    headset example, plus **M5Stack StackChan** with camera/servos and
    **ESP-Mosaico** with camera, interaction module, and sensors.
 
+The [ESP Board Manager example](examples/bmgr) runs the same voice application on several boards. Select a board with `idf.py bmgr -b <board>` to use its audio devices and available controls.
+
 **Watch: Running Voice Models on ESP32** — an 80-second demo on the Waveshare device.
 
 https://github.com/user-attachments/assets/06a60f02-aeef-4a53-a377-453e5d0a028e
@@ -117,7 +119,9 @@ bounded text. Existing voice-only apps need no changes. See the
 
 ### Set the API key and model names
 
-For the device examples, save your API key as a single line in a private file
+For ESP Board Manager, [enter credentials over serial after flashing](examples/bmgr/README.md#start-a-voice-session). The default setup keeps them in RAM. Saving them to unencrypted device storage is optional.
+
+For examples with a preparation script, save your API key as a single line in a private file
 outside this checkout, such as `$HOME/.config/openai-live-esp32/api-key`, with
 file permissions `600`. Pass it to your board's preparation script with
 `--key-file`. For example, the Waveshare preparation command is:
@@ -143,7 +147,7 @@ supply `live_esp32_config_t.api_key` through your provisioning mechanism and kee
 the string alive for the controller's lifetime. The portable C library leaves
 authentication to your transport.
 
-The example firmware embeds the key and Wi-Fi credentials. **Do not publish
+Firmware built with those scripts embeds the key and Wi-Fi credentials. **Do not publish
 credential files, generated headers, build directories, firmware, or flash
 backups.** No credentials or prebuilt firmware are included in this repository.
 See [credential handling](SECURITY.md) for deployment considerations.
@@ -161,9 +165,7 @@ devices. The first build downloads a pinned font and uses a native C compiler
 to create the [caption bitmaps](examples/common/fonts/README.md). Pass
 `-DLIVE_CJK=OFF` to `idf.py` for a smaller firmware image.
 
-The ESP-IDF adapter targets dual-core **ESP32-S3 boards with PSRAM** and
-the **ESP32-S31 Mosaico**. S3 examples use IDF 5.5.6; Mosaico uses a separate
-pinned IDF 6.2 preview toolchain.
+The board-specific S3 examples use ESP-IDF 5.5.6 on dual-core boards with PSRAM. Mosaico uses a separate pinned IDF 6.2 preview toolchain. The ESP Board Manager example was tested with IDF 5.5.4 on S3 and an IDF 6.2 preview on S31 and P4.
 Other boards need compatible networking and audio drivers, sufficient memory,
 and validation of task scheduling and audio performance. A display is optional;
 the Sonatino example shows a screenless integration.
@@ -174,6 +176,7 @@ uses 240 ms. See each device guide for its validation status.
 
 | Device | Audio and display | Session controls | Setup |
 | --- | --- | --- | --- |
+| ESP Board Manager (S3 Korvo, S31 Korvo, ESP-Mosaico, P4X) | I2S microphone and speaker, optional display and camera | Tap, AI or SET where available, or serial commands | [Board selection and setup](examples/bmgr/README.md) |
 | Waveshare ESP32-S3-Touch-AMOLED-1.8 V2 | Built-in microphone/speaker; 368 × 448 AMOLED | Touch Start/Stop; USB commands and screen mirror | [Waveshare guide](examples/waveshare/README.md) |
 | Waveshare ESP32-S3-Touch-AMOLED-1.75 | Built-in microphones; SPK connector for an external speaker; round 466 × 466 AMOLED | Touch Start/Stop; USB commands and idle screenshots | [Round Waveshare guide](examples/waveshare_round/README.md) |
 | M5Stack CoreS3 LITE | Built-in microphones/speaker and camera; 320 × 240 LCD | Touch Start/Stop; USB commands | [M5Stack guide](examples/m5stack/README.md) |
