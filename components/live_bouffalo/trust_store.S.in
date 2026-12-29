@@ -1,0 +1,6 @@
+.section .rodata.live_bouffalo_ca, "a"
+.global live_bouffalo_ca
+.global live_bouffalo_ca_end
+live_bouffalo_ca:
+.incbin "@ca_bundle@"
+live_bouffalo_ca_end:

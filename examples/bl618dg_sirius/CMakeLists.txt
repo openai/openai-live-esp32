@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.15)
+include(../../components/live_bouffalo/build.cmake)
+if(NOT BOARD STREQUAL "bl618dg_sirius")
+    message(FATAL_ERROR "This display app requires BOARD=bl618dg_sirius")
+endif()
+include(../bouffalo_common/display.cmake)
+sdk_set_main_file(main.c)
+project(live_sirius_display)
