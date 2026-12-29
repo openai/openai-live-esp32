@@ -164,6 +164,53 @@ class CinemaPackTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Encoder does not match"):
                 Pack(root / "pack")
 
+    def test_existing_recovers_only_matching_cached_frames(self):
+        frames = [b"\xff\xd8a\xff\xd9", b"\xff\xd8b\xff\xd9"]
+        film = cinema.make_film(frames)
+        record = {
+            "archive": {"id": "cats", "sourceId": "cats"},
+            "caption": {"description": "cats", "mood": "calm"},
+            "bytes": len(film),
+            "sha256": hashlib.sha256(film).hexdigest(),
+        }
+
+        def build_model(_archive, _texts, output):
+            word = {"q": [127] + [0] * 49, "norm": 127.0, "scale": 1.0}
+            model = {"words": {"cats": word}}
+            output.write_text(json.dumps(model))
+            return model
+
+        with tempfile.TemporaryDirectory() as folder, redirect_stdout(io.StringIO()):
+            root = Path(folder)
+            clip = root / "clips/cats"
+            clip.mkdir(parents=True)
+            cache = clip / "film.scf"
+            (root / "selected.json").write_text(json.dumps([record]))
+            (clip / "frame-002.jpg").write_bytes(frames[1])
+            first = clip / "frame-001.jpg"
+            argv = ["prepare", "--existing", "--output", folder, "--word-vectors", "unused.zip"]
+            with (
+                patch.object(sys, "argv", argv),
+                patch.object(cinema.cinema_embedding, "build", side_effect=build_model),
+                patch.object(cinema, "request", side_effect=AssertionError),
+            ):
+                cache.write_bytes(b"damaged")
+                first.write_bytes(frames[1])
+                with self.assertRaises(ValueError):
+                    cinema.main()
+                self.assertEqual(cache.read_bytes(), b"damaged")
+
+                first.write_bytes(frames[0])
+                for state in ("missing", "damaged"):
+                    with self.subTest(state=state):
+                        if state == "missing":
+                            cache.unlink()
+                        else:
+                            cache.write_bytes(b"damaged")
+                        cinema.main()
+                        self.assertEqual(cache.read_bytes(), film)
+                        self.assertEqual((root / "pack" / cinema.media_path(0)).read_bytes(), film)
+
     def test_fresh_discovery_and_cached_resume(self):
         clip = {
             "id": "12345678-1234-1234-1234-123456789abc",
