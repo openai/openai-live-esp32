@@ -38,7 +38,8 @@ optional. The device apps below show how to connect these pieces to real hardwar
 Start with the [core integration guide](docs/core.md) and
 [`live_esp32.h`](components/live_esp32/include/live_esp32.h). Initialize the
 adapter with your configuration and audio callbacks, then call
-`live_esp32_start()` after Wi-Fi has an IP address. Audio callbacks exchange
+`live_esp32_start()` once the board has an IP address, over Wi-Fi, Ethernet or
+any other network interface. Audio callbacks exchange
 24 kHz, signed 16-bit mono PCM. The portable C library in
 [`live.h`](components/live/include/live.h) can also be used with another
 transport implementation.
