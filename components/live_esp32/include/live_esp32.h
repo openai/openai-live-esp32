@@ -18,6 +18,7 @@ extern "C" {
 typedef struct {
   const char *api_key;
   const char *model; /* NULL selects LIVE_DEFAULT_MODEL. */
+  const char *voice; /* NULL selects the adapter default voice. */
   const char *responses_model;
   void *context;
   esp_err_t (*audio_open)(void *context);

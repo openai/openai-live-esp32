@@ -1,0 +1,8 @@
+menu "T-Keyboard Voice compatibility"
+
+config ARDUINO_SELECTIVE_ESP_I2S
+    bool "Enable Arduino ESP_I2S"
+    depends on ARDUINO_SELECTIVE_COMPILATION
+    default y
+
+endmenu

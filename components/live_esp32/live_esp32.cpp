@@ -1193,6 +1193,7 @@ bool open_audio() {
 bool prepare_transport(uint32_t network) {
   live_config_t cfg{};
   cfg.model = config.model;
+  cfg.voice = config.voice ? config.voice : "marin";
   cfg.responses_model = config.responses_model;
   cfg.responses_service_tier = config.responses_service_tier;
   cfg.responses_instructions = config.responses_instructions;
@@ -1200,7 +1201,6 @@ bool prepare_transport(uint32_t network) {
   cfg.wake_on_speech = config.wake_on_speech;
   cfg.idle_timeout_s = config.idle_timeout_s;
   cfg.responses_tools_json = tools_json.empty() ? nullptr : tools_json.c_str();
-  cfg.voice = "marin";
   cfg.instructions =
       config.responses_web_search
           ? "You are a friendly voice assistant on a small handheld device. "

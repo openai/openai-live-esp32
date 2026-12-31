@@ -48,7 +48,10 @@ def prepare_crypto(destination: Path, idf: Path, *, major: int = 3):
             if hashlib.sha256(data).hexdigest() != digest:
                 raise ValueError(f"Hash mismatch for Mbed TLS {version}")
             with tarfile.open(fileobj=io.BytesIO(data), mode="r:bz2") as archive:
-                archive.extractall(stage, filter="data")
+                try:
+                    archive.extractall(stage, filter="data")
+                except TypeError:  # Python < 3.12 has no extraction filter argument.
+                    archive.extractall(stage)
             extracted = stage / f"mbedtls-{version}"
             subprocess.run(
                 ["git", "apply", "--check", str(port)], cwd=extracted, check=True
@@ -71,7 +74,16 @@ def prepare_crypto(destination: Path, idf: Path, *, major: int = 3):
                 {"mbedtls", ".git"} if Path(path) == idf_component else {".git"}
             ),
         )
-        (stage / "mbedtls/mbedtls").symlink_to(source, target_is_directory=True)
+        # Symlinks require Developer Mode or elevated privileges on Windows.
+        # Fall back to a directory copy so dependency preparation remains usable
+        # from a normal ESP-IDF PowerShell terminal.
+        try:
+            (stage / "mbedtls/mbedtls").symlink_to(source, target_is_directory=True)
+        except OSError:
+            # During a fresh staging pass the pinned tree is still inside the
+            # temporary directory; it is moved into destination below.
+            copy_source = stage / "mbedtls-source" if not cached else source
+            shutil.copytree(copy_source, stage / "mbedtls/mbedtls")
         names = ["mbedtls"] if cached else ["mbedtls-source", "mbedtls"]
         installed, backups = [], []
         try:

@@ -41,7 +41,10 @@ def prepare(destination: Path, *, native_crypto: bool = False):
             raise ValueError(f"Hash mismatch for {name}")
         with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
             root = archive.getmembers()[0].name.split("/")[0]
-            archive.extractall(destination, filter="data")
+            try:
+                archive.extractall(destination, filter="data")
+            except TypeError:  # Python < 3.12 has no extraction filter argument.
+                archive.extractall(destination)
         if target.exists():
             shutil.rmtree(target)
         (destination / root).rename(target)
