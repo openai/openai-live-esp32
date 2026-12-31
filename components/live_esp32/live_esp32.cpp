@@ -1813,9 +1813,10 @@ void control(void *) {
         preconnection.clear();
         publish_preconnect();
         audio_diagnostic();
-      } else
+      } else {
         run_session();
-      preconnect_touched = true;
+        preconnection.touch(esp_timer_get_time() / 1000);
+      }
     } else {
       vTaskPrioritySet(nullptr, 2);
       if (config.instant_connect && preconnect_enabled) {
@@ -1826,9 +1827,10 @@ void control(void *) {
       if (instant_ready)
         discard_preparation();
       const auto previous = preconnection.state;
+      const auto now_ms = esp_timer_get_time() / 1000;
       if (preconnect_touched.exchange(false))
-        preconnection.touch(esp_timer_get_time() / 1000);
-      preconnection.idle(esp_timer_get_time() / 1000, network_generation.load(),
+        preconnection.touch(now_ms);
+      preconnection.idle(now_ms, network_generation.load(),
                          preconnect_enabled.load() && !config.exchange_sdp);
       if (preconnection.state == PreconnectState::Ready &&
           previous != PreconnectState::Ready)

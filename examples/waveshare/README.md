@@ -351,7 +351,9 @@ connection it connects normally. `live timing` reports readiness and whether
 the last session reused the connection. Startup times still begin at Start.
 
 Warm connections are replaced after 10 seconds or when the peer closes them.
-Replacement stops after five idle minutes, and the next session starts it again.
+After five idle minutes the controller releases the warm socket. The next Start
+may take longer because it opens a fresh connection. A session, a network
+change or another `live preconnect-on` renews the five-minute window.
 Failed warmups back off for five seconds. Wi-Fi changes and leaving the app
 invalidate the cache. The TLS/HTTP resources are freed before audio starts;
 warmup resumes after Stop. This improves tap-to-session latency when there is

@@ -56,8 +56,15 @@ public:
     validate(now, network, enabled);
     if (!enabled || !(network & 1u))
       return;
-    if (state == State::Empty && now >= retry_at_ &&
-        now - idle_since_ < IDLE_LIMIT_MS) {
+    // Drop both pending and ready idle transports on the first poll at
+    // the limit. Once Start takes over a handshake, it uses advance()
+    // directly and is no longer subject to the idle deadline.
+    if (now - idle_since_ >= IDLE_LIMIT_MS) {
+      if (state != State::Empty)
+        clear();
+      return;
+    }
+    if (state == State::Empty && now >= retry_at_) {
       started_at = now;
       if (!transport.begin()) {
         retry_at_ = now + RETRY_MS;

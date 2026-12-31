@@ -148,10 +148,14 @@ With the default configuration, preconnection opens one verified TLS socket, wit
 or microphone audio. Start consumes it or completes the pending handshake;
 if unavailable, Start connects normally. A cached socket is invalidated on
 network changes, peer closure, or after 10 seconds. Failed warmups back off for
-five seconds. Warmups stop after five idle minutes, so an unattended device does
-not repeat the TLS handshake indefinitely. A session, a network change or another
-`live_esp32_preconnect(true)` call starts them again. Until then, Start connects
-normally. Cleanup runs on the controller task; DNS/TCP setup can take up to
+five seconds.
+
+After five idle minutes the controller releases any ready or pending warm
+socket on its next idle poll. The next Start may take longer because it opens a
+fresh connection. A session, a network change or another
+`live_esp32_preconnect(true)` call renews the warmup window. This limit
+does not apply to Instant Connect tickets or a handshake already claimed by Start.
+Cleanup runs on the controller task. DNS/TCP setup can take up to
 the underlying network timeout before a queued cancellation is processed.
 HTTP/TLS resources are released before audio starts. No session-creation POST
 is retried after its body begins sending.
