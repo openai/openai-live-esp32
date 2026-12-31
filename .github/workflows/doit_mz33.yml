@@ -1,0 +1,46 @@
+name: DOIT MZ33 product firmware
+on:
+  pull_request:
+    paths: ['components/**', 'packages/peer/**', 'examples/doit_mz33/**', 'tools/prepare_*.py', '.github/workflows/doit_mz33.yml']
+  push:
+    branches: [main]
+    paths: ['components/**', 'packages/peer/**', 'examples/doit_mz33/**', 'tools/prepare_*.py', '.github/workflows/doit_mz33.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    container: espressif/idf:v5.5.6
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - transport: WEBRTC
+            language: ZH_CN
+          - transport: WEBSOCKET
+            language: EN_US
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build the product with synthetic credentials
+        shell: bash
+        env:
+          OPENAI_API_KEY: ci-fixture-key-not-a-credential
+          TRANSPORT: ${{ matrix.transport }}
+          LANGUAGE: ${{ matrix.language }}
+        run: |
+          . "$IDF_PATH/export.sh"
+          python -m pip install --disable-pip-version-check 'idf-component-manager==2.5.2'
+          cache=/tmp/live-doit-mz33
+          python tools/prepare_doit_mz33.py --cache "$cache"
+          export LIVE_VOICE_PRIVATE_DIR="$cache/private"
+          export LIVE_PEER_DEPS_DIR="$cache/vendor/peer"
+          cd examples/doit_mz33
+          python scripts/test_ui_language.py
+          if [ "$TRANSPORT" = WEBSOCKET ]; then
+            printf '%s\n' CONFIG_OPENAI_LIVE_WEBSOCKET=y CONFIG_LANGUAGE_EN_US=y > sdkconfig.live
+          fi
+          idf.py build
+          python verify_build.py . "$TRANSPORT" "$LANGUAGE"

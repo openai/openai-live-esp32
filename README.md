@@ -9,6 +9,7 @@ on supported ESP32 boards. The project has two parts.
 1. **Core SDK:** a portable C protocol library and an ESP-IDF WebRTC/Opus adapter.
 2. **Device examples:** a native Live Voice app for the **Waveshare
    ESP32-S3-Touch-AMOLED-1.8 V2**, integrated into its Brookesia launcher,
+   the **DOIT MZ33** speaker with its original touch UI and music controls,
    standalone apps for the round **Waveshare ESP32-S3-Touch-AMOLED-1.75** and
    **M5Stack CoreS3 LITE**, and a screenless **Sonatino**
    headset example, plus **M5Stack StackChan** with camera/servos and
@@ -57,6 +58,7 @@ The example apps initialize `live_esp32_config_t` in
 [`main.cpp`](examples/waveshare_round/main/main.cpp) (round Waveshare),
 [`main.cpp`](examples/m5stack/main/main.cpp) (M5Stack),
 [`main.cpp`](examples/stackchan/main/main.cpp) (StackChan),
+[`openai_live.cc`](examples/doit_mz33/main/protocols/openai_live.cc) (MZ33),
 [`main.cpp`](examples/mosaico/main/main.cpp) (Mosaico), or
 [`main.cpp`](examples/sonatino/main/main.cpp) (Sonatino). Set these fields before
 calling `live_esp32_init()`:
@@ -131,8 +133,9 @@ python tools/prepare_voice.py \
 Use [`prepare_waveshare_round.py`](tools/prepare_waveshare_round.py),
 [`prepare_m5stack.py`](tools/prepare_m5stack.py),
 [`prepare_stackchan.py`](tools/prepare_stackchan.py), or
-[`prepare_sonatino.py`](tools/prepare_sonatino.py) for those boards; each also
-require `--wifi-file`, as shown in their device guides. All five scripts accept
+[`prepare_sonatino.py`](tools/prepare_sonatino.py) for those boards. Each also
+requires `--wifi-file`. The [DOIT MZ33 preparation script](tools/prepare_doit_mz33.py)
+can use the speaker’s built-in Wi-Fi setup instead. These scripts accept
 `OPENAI_API_KEY` from the environment instead of `--key-file`. Change the model
 environment variables above to use other models available to your account,
 then rerun preparation, build, and flash using the chosen device guide.
@@ -180,6 +183,7 @@ uses 240 ms. See each device guide for its validation status.
 | M5Stack StackChan (K151) | CoreS3 microphones/speaker/camera and LCD; feedback pan/tilt servos | Short power press, Instant Connect, speech wake, live camera and head movement | [StackChan guide](examples/stackchan/README.md) |
 | M5Stack StackChan Cinema (K151, separate example) | Silent SD-card films with on-device semantic search, plus the same voice/camera/motion tools | Touch the film to reveal Start/Stop; transcript-driven scenes | [Cinema guide](examples/stackchan_cinema/README.md) |
 | ESP-Mosaico (ESP32-S31) | Microphone/speaker, 480 × 480 AMOLED, camera and interaction modules, IMU and haptics | Touch/AI/left-button Start/Stop; right-button mute; voice-directed camera, sensors, lights and infrared | [Mosaico guide](examples/mosaico/README.md) |
+| DOIT MZ33-JJYX-S3-7014 | 7014 audio front end, round 360 × 360 JD9855 LCD and CST816D touch | Power key or wake word, touch menu, Bluetooth and TF card music, alarms and settings | [MZ33 product guide](examples/doit_mz33/README.md) |
 | Sonatino 3.1.x | External CTIA headset with mic; no display | BOOT release starts while idle; RESET reboots; USB `live stop` closes gracefully | [Sonatino guide](examples/sonatino/README.md) |
 
 A touchscreen tap must begin and end on the same available action. If a call
@@ -256,6 +260,18 @@ embedding and video lookup run on the ESP32; no laptop server or embedding API
 is needed at runtime. Movie files live on microSD, with a small preview in
 flash. Live voice and camera interpretation still use the OpenAI API.
 See the [cinema preparation, card loading, and build guide](examples/stackchan_cinema/README.md).
+
+## DOIT MZ33 speaker
+
+[Watch the DOIT MZ33 Bumblebee speaker demo on YouTube Shorts](https://www.youtube.com/shorts/N0BItqUNIO8)
+
+The [MZ33 project](examples/doit_mz33/README.md) includes the complete speaker
+application. Start with [the event loop](examples/doit_mz33/main/application.cc),
+[the LVGL pages](examples/doit_mz33/ui/page/) or
+[the board drivers](examples/doit_mz33/firmware/doit/MZ33-JJYX-S3-7014/).
+Build from `examples/doit_mz33` with ESP-IDF. Choose WebRTC (default) or
+WebSocket and Chinese or English in `menuconfig`. Back up the device before
+switching firmware. The speaker uses a dedicated 10 MiB asset partition.
 
 ## Sonatino example app
 

@@ -2,6 +2,26 @@
 
 Activate ESP-IDF 5.5.6 before running these commands from the repository root.
 
+## DOIT MZ33 product tests
+
+The [MZ33 workflow](../.github/workflows/doit_mz33.yml) builds Chinese WebRTC
+and English WebSocket firmware from the checked-in example with synthetic
+credentials. After [preparation](../examples/doit_mz33/README.md#prepare-and-build),
+run the following in `examples/doit_mz33` for the default configuration.
+
+```sh
+python scripts/test_ui_language.py
+idf.py build
+python verify_build.py . WEBRTC ZH_CN
+```
+
+For English WebSocket select both options in `idf.py menuconfig`, rebuild and
+run `python verify_build.py . WEBSOCKET EN_US`. The verifier checks the
+dependency lock, linked UI and audio registration
+tables, touch driver, asset image hash and flash offsets. See the
+[hardware checklist](../examples/doit_mz33/README.md#hardware-validation-checklist)
+for the remaining on-device checks.
+
 ## Native tests
 
 ```sh
@@ -11,7 +31,7 @@ ctest --test-dir build-host --output-on-failure
 python -m unittest discover -s tests -p 'test_*.py'
 ```
 
-Thirteen CTest targets cover protocol handling, Wi-Fi selection, transcript buffering
+CTest targets cover protocol handling, Wi-Fi selection, transcript buffering
 and pagination, caption text, PCM priming, usage accounting, preconnection state,
 mirror encoding, the ESP-IDF time shim, board PCM conversion/volume, and Sonatino
 button debouncing. Python tests cover
