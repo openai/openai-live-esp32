@@ -37,6 +37,7 @@ class ScreenshotTest(unittest.TestCase):
             "LVGL_RGB565 1 1 2\nLVGL_DATA 0000\n",
             "LVGL_RGB565 2 1 4\nLVGL_DATA 0000\nLVGL_END",
             "LVGL_RGB565 9000 1 18000\nLVGL_DATA 0000\nLVGL_END",
+            "LVGL_RGB565 2 1 4\nLVGL_DATA 00f\nLVGL_DATA 007ff\nLVGL_END",
         ]:
             with self.subTest(text=text), self.assertRaises(ValueError):
                 decoder.decode(text)

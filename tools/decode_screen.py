@@ -21,7 +21,10 @@ def decode(text: str, index: int = -1) -> bytes:
     width, height, stride = int(width), int(height), int(stride)
     if not (0 < width <= 4096 and 0 < height <= 4096 and 2 * width <= stride <= 8192):
         raise ValueError("Invalid framebuffer dimensions")
-    pixels = bytes.fromhex("".join(re.findall(r"LVGL_DATA ([0-9a-f]+)", body)))
+    chunks = re.findall(r"LVGL_DATA ([0-9a-f]+)", body)
+    if any(len(chunk) % 2 for chunk in chunks):
+        raise ValueError("Truncated LVGL_DATA line")
+    pixels = bytes.fromhex("".join(chunks))
     if len(pixels) != stride * height:
         raise ValueError("Incomplete pixel data")
     scanlines = bytearray()
