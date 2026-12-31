@@ -28,7 +28,7 @@ not depend on Espressif's restricted peer or audio libraries.
 | Waveshare launcher and round-board adapter (decoder disabled) | `78e13f852929c2ab4f9d5e0ad1c50ea378dbf2b4` | [Apache-2.0](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.8/blob/78e13f852929c2ab4f9d5e0ad1c50ea378dbf2b4/LICENSE); nested components and assets retain their own notices |
 | Waveshare board components | `30d0ac3b8b6b27ebd402c5852819cbe0dab92749` | [Apache-2.0](https://github.com/waveshareteam/Waveshare-ESP32-components/blob/30d0ac3b8b6b27ebd402c5852819cbe0dab92749/LICENSE) |
 | WAV file player | `chmorgan/esp-audio-player` 1.1.0, `3cfeb3459e6c9be8055b507f520b2f5e8800b742` | [Apache-2.0](https://github.com/chmorgan/esp-audio-player/blob/3cfeb3459e6c9be8055b507f520b2f5e8800b742/LICENSE); modified to remove Helix MP3 resolution/linking and disable MP3 playback |
-| Chinese and Japanese captions (both Waveshare boards, CoreS3, StackChan, Mosaico) | Droid Sans Fallback 1.00c, AOSP `android-4.4_r1`, fetched and rasterized at build time using LVGL's bundled stb_truetype (public domain option) | [Apache-2.0](examples/common/fonts/LICENSE), [NOTICE](examples/common/fonts/NOTICE), [source, hash and coverage](examples/common/fonts/README.md#chinese-and-japanese-captions) |
+| Chinese and Japanese captions (both Waveshare boards, CoreS3, StackChan, Mosaico, DOIT MZ33) | Droid Sans Fallback 1.00c, AOSP `android-4.4_r1`, fetched and rasterized at build time using LVGL's bundled stb_truetype (public domain option) | [Apache-2.0](examples/common/fonts/LICENSE), [NOTICE](examples/common/fonts/NOTICE), [source, hash and coverage](examples/common/fonts/README.md#chinese-and-japanese-captions) |
 | Shared Roboto bitmap fonts (display examples) | Roboto 2 `v2.138`, `Roboto-Medium.ttf` from `roboto-unhinted.zip` | [Apache-2.0](examples/common/fonts/LICENSE), copyright 2011 Google Inc.; [NOTICE](examples/common/fonts/NOTICE), [source and SHA-256 pins](examples/common/fonts/README.md) |
 | ESP-IDF | `v5.5.6` | [Apache-2.0 and component-specific licenses](https://github.com/espressif/esp-idf/tree/v5.5.6) |
 
@@ -93,6 +93,22 @@ These downloaded components retain their upstream notices in the external build
 cache. Enabling additional features or distributing firmware requires retaining
 the applicable notices, including the FTL acknowledgement and nested licenses.
 
+## DOIT MZ33 integration
+
+[`prepare_doit_mz33.py`](tools/prepare_doit_mz33.py) verifies the SHA-256 of
+[DOIT's pinned source archive](https://github.com/doit-open-org/dahuangfeng-xiaozhi/tree/a469c286d774ac254ca2ee52da5b0f76c25bcc79)
+and extracts only these files into an external cache:
+
+- `components/vb_adapter` and the repository's [MIT license](https://github.com/doit-open-org/dahuangfeng-xiaozhi/blob/a469c286d774ac254ca2ee52da5b0f76c25bcc79/LICENSE).
+  Preparation adjusts the command table's section name, alignment and boundary
+  symbols to match the ESP-IDF 5.5.6 linker fragment.
+- `firmware/doit/MZ33-JJYX-S3-7014/esp_lcd_jd9855.c` and its header, with
+  Espressif's Apache-2.0 notices retained.
+
+The [component lock](examples/doit_mz33/dependencies.lock) pins LVGL 9.6.0~1
+(MIT with separate bundled-font notices) and `esp_audio_codec` 2.4.1 under
+the device-only terms below. The shared caption fonts are documented above.
+
 ## Sonatino integration
 
 The screenless Sonatino example uses ESP-IDF 5.5.6, the shared protocol and
@@ -140,7 +156,7 @@ portable transport. Do not redistribute them for use on non-Espressif hardware.
 
 | Component | Reviewed version | Resolved by | License |
 | --- | --- | --- | --- |
-| `espressif/esp_audio_codec` | 2.4.1 (S3); 2.6.2 (Mosaico) | All seven device examples | [Espressif Modified MIT](https://components.espressif.com/components/espressif/esp_audio_codec/versions/2.4.1/license) |
+| `espressif/esp_audio_codec` | 2.4.1 (S3); 2.6.2 (Mosaico) | All device examples | [Espressif Modified MIT](https://components.espressif.com/components/espressif/esp_audio_codec/versions/2.4.1/license) |
 | `espressif/esp_video` | 2.0.1 (M5Stack/StackChan); 2.5.0 (Mosaico) | Camera examples | [Espressif MIT](https://components.espressif.com/components/espressif/esp_video/versions/2.0.1/license) |
 | `espressif/esp_new_jpeg` | 1.0.2 | M5Stack/StackChan and Mosaico camera; Waveshare launcher and round-board adapter; StackChan cinema playback | [Espressif MIT](https://components.espressif.com/components/espressif/esp_new_jpeg/versions/1.0.2/license) |
 
