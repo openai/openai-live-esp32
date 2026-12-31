@@ -12,6 +12,10 @@ void app_main(void) {
   printf("Live protocol smoke: target=esp32s3 cores=%d\n", chip.cores);
   int failed = chip.model != CHIP_ESP32S3 || chip.cores != 2;
   failed += live_run_tests(true);
+  // Newlib's strtod caches a multiprecision block on the second pass.
+  // Warm that cache before measuring 100 complete suites with exact equality.
+  if (!failed)
+    failed += live_run_tests(false);
   size_t before = heap_caps_get_free_size(MALLOC_CAP_8BIT);
   for (int i = 0; i < 100 && !failed; ++i)
     failed += live_run_tests(false);

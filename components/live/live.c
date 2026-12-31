@@ -7,7 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "cJSON.h"
+#include "live_cjson.h"
 
 enum inference_state {
   INFERENCE_AWAKE,
@@ -53,15 +53,19 @@ static const char *string_field(const cJSON *object, const char *name) {
   return cJSON_IsString(value) ? value->valuestring : NULL;
 }
 
+enum parse_kind { JSON_DOCUMENT, JSON_EVENT };
+
 static live_result_t parse_value(const char *json, size_t length,
-                                 size_t maximum, cJSON **out) {
+                                 enum parse_kind kind, cJSON **out) {
   *out = NULL;
   if (!json || !length)
     return LIVE_INVALID_ARGUMENT;
-  if (length > maximum)
+  if (length >
+      (kind == JSON_EVENT ? LIVE_MAX_EVENT_BYTES : LIVE_MAX_JSON_BYTES))
     return LIVE_LIMIT_EXCEEDED;
   /* Bound recursion before cJSON allocates a tree or descends into it. */
-  unsigned depth = 0;
+  unsigned depth = 0, values = 1; // Include the root.
+  bool first_child = false;
   bool quoted = false, escaped = false;
   for (size_t i = 0; i < length; ++i) {
     unsigned char c = (unsigned char)json[i];
@@ -80,9 +84,20 @@ static live_result_t parse_value(const char *json, size_t length,
         escaped = true;
       } else if (c == '"')
         quoted = false;
-    } else if (c == '"')
+      continue;
+    }
+    if (c <= ' ')
+      continue;
+    /* Each nonempty container contributes its first child, then one per
+     * comma. Count before parsing so even compact arrays stay bounded. */
+    if (kind == JSON_EVENT &&
+        (c == ',' || (first_child && c != '}' && c != ']')) &&
+        ++values > LIVE_MAX_EVENT_VALUES)
+      return LIVE_LIMIT_EXCEEDED;
+    first_child = c == '{' || c == '[';
+    if (c == '"')
       quoted = true;
-    else if (c == '{' || c == '[') {
+    else if (first_child) {
       if (++depth > 32)
         return LIVE_LIMIT_EXCEEDED;
     } else if (c == '}' || c == ']') {
@@ -107,9 +122,9 @@ static live_result_t parse_value(const char *json, size_t length,
   return LIVE_OK;
 }
 
-static live_result_t parse(const char *json, size_t length, size_t maximum,
-                           cJSON **out) {
-  live_result_t result = parse_value(json, length, maximum, out);
+static live_result_t parse(const char *json, size_t length,
+                           enum parse_kind kind, cJSON **out) {
+  live_result_t result = parse_value(json, length, kind, out);
   if (result == LIVE_OK && !cJSON_IsObject(*out)) {
     cJSON_Delete(*out);
     *out = NULL;
@@ -199,7 +214,7 @@ live_result_t live_session_create(const live_config_t *config,
     cJSON *tools = NULL;
     live_result_t result = parse_value(config->responses_tools_json,
                                        strlen(config->responses_tools_json),
-                                       LIVE_MAX_JSON_BYTES, &tools);
+                                       JSON_DOCUMENT, &tools);
     bool valid = result == LIVE_OK && function_tools_valid(tools);
     cJSON_Delete(tools);
     if (!valid)
@@ -264,7 +279,7 @@ live_result_t live_session_create(const live_config_t *config,
       cJSON *tools = NULL;
       if (config->responses_tools_json)
         parse_value(config->responses_tools_json,
-                    strlen(config->responses_tools_json), LIVE_MAX_JSON_BYTES,
+                    strlen(config->responses_tools_json), JSON_DOCUMENT,
                     &tools);
       else
         tools = cJSON_CreateArray();
@@ -359,7 +374,7 @@ static live_result_t parse_answer(live_session_t *s, int status,
   if (status != 201)
     return LIVE_HTTP_ERROR;
   cJSON *root = NULL;
-  live_result_t result = parse(json, length, LIVE_MAX_JSON_BYTES, &root);
+  live_result_t result = parse(json, length, JSON_DOCUMENT, &root);
   if (result != LIVE_OK)
     return result;
   const char *id = string_field(ticket ? root : field(root, "session"), "id");
@@ -412,6 +427,12 @@ bool live_session_in_standby(const live_session_t *s) {
 
 live_result_t live_session_receive(live_session_t *s, const char *json,
                                    size_t length) {
+  return live_session_receive_cjson(s, json, length, NULL);
+}
+
+live_result_t live_session_receive_cjson(live_session_t *s, const char *json,
+                                         size_t length,
+                                         live_cjson_event_fn handler) {
   if (!s)
     return LIVE_INVALID_ARGUMENT;
   if (s->busy)
@@ -420,7 +441,7 @@ live_result_t live_session_receive(live_session_t *s, const char *json,
       s->state != LIVE_CLOSING)
     return LIVE_INVALID_STATE;
   cJSON *root = NULL;
-  live_result_t result = parse(json, length, LIVE_MAX_EVENT_BYTES, &root);
+  live_result_t result = parse(json, length, JSON_EVENT, &root);
   if (result != LIVE_OK)
     return result;
   const char *type = string_field(root, "type");
@@ -470,7 +491,11 @@ live_result_t live_session_receive(live_session_t *s, const char *json,
     if (delta && *delta)
       s->inference = INFERENCE_AWAKE;
   }
-  if (s->on_event) {
+  if (handler) {
+    s->busy = true;
+    handler(s->context, type, json, length, root);
+    s->busy = false;
+  } else if (s->on_event) {
     /* Callbacks parse the payload themselves. Release this tree first so a
      * large event never needs two of them. */
     char name[128];
@@ -556,7 +581,7 @@ live_result_t live_session_response_item(live_session_t *s, const char *json,
   if (s->state != LIVE_ACTIVE || !responses_enabled(s))
     return LIVE_INVALID_STATE;
   cJSON *item = NULL;
-  live_result_t result = parse(json, length, LIVE_MAX_JSON_BYTES, &item);
+  live_result_t result = parse(json, length, JSON_DOCUMENT, &item);
   if (result != LIVE_OK)
     return result;
   if (!text_fits(string_field(item, "type"), 127)) {
@@ -565,7 +590,7 @@ live_result_t live_session_response_item(live_session_t *s, const char *json,
   }
   cJSON_Delete(item);
   // Preserve the validated item instead of creating another copy of a large
-  // base64 image in cJSON's serializer. The incoming JSON bound is unchanged.
+  // base64 image in cJSON's serializer. Outgoing items retain the smaller limit.
   char prefix[128];
   int n =
       snprintf(prefix, sizeof(prefix),

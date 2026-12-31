@@ -235,7 +235,7 @@ not zero. Model names start from configuration and update from server events.
 
 | Item | SDK limit |
 | --- | --- |
-| Incoming event | 64 KiB, 32 nesting levels |
+| Incoming event | 64 KiB, 4,096 JSON values, 32 nesting levels |
 | Signaling and outgoing JSON | 16 KiB, 32 nesting levels |
 | SDP | 8 KiB |
 | Session ID and event type | 127 bytes |
@@ -244,6 +244,16 @@ not zero. Model names start from configuration and update from server events.
 | Deduplicated backend responses | 128 per session |
 
 These are SDK limits, not API limits. Larger valid API events can exceed them.
+The value budget counts the root, containers and scalars once each. Object keys
+do not count. This bounds parser memory even for small, dense arrays. The core
+returns `LIVE_LIMIT_EXCEEDED` before allocating a tree for an over-budget event.
+The ESP32 adapter treats this as a session error.
+
+The adapter uses `live_session_receive_cjson` from `live_cjson.h` to read the
+validated tree during the callback. That tree is borrowed only for the call.
+`live_session_receive` keeps the original raw callback interface and releases
+the tree before dispatch, leaving room for applications that parse the bytes.
+
 Raw or decoded NUL bytes and ambiguous lifecycle fields are rejected. JSON
 parsing allocates on the control path; the audio path uses bounded buffers.
 

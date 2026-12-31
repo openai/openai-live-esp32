@@ -37,6 +37,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "live.h"
+#include "live_cjson.h"
 #include "peer.h"
 #include "peer_connection.h"
 
@@ -495,11 +496,10 @@ void publish_transcript(live_speaker_t speaker, const char *text,
     inference_status();
 }
 
-void event(void *, const char *type, const char *json, size_t length) {
+void event(void *, const char *type, const char *json, size_t length,
+           const cJSON *root) {
   if (!strcmp(type, "session.started")) {
-    cJSON *root = cJSON_ParseWithLength(json, length);
     publish_usage(type, root);
-    cJSON_Delete(root);
     portENTER_CRITICAL(&status_lock);
     snprintf(status.session_id, sizeof(status.session_id), "%s",
              live_session_id(session));
@@ -515,15 +515,12 @@ void event(void *, const char *type, const char *json, size_t length) {
       inference_status();
   } else if (!strcmp(type, "session.closed") ||
              !strcmp(type, "session.usage.updated")) {
-    cJSON *root = cJSON_ParseWithLength(json, length);
     publish_usage(type, root);
-    cJSON_Delete(root);
     if (!strcmp(type, "session.closed"))
       message("Session ended");
   } else if (!strcmp(type, "session.delegation.created") &&
              !tools_json.empty()) {
     const auto previous_generation = photo_batch ? photo_batch->generation : 0;
-    cJSON *root = cJSON_ParseWithLength(json, length);
     const auto *delegation =
         cJSON_GetObjectItemCaseSensitive(root, "delegation");
     const auto *id = cJSON_GetObjectItemCaseSensitive(delegation, "id");
@@ -531,7 +528,6 @@ void event(void *, const char *type, const char *json, size_t length) {
       error("Invalid camera delegation identifier");
     if (photo_batch && photo_batch->generation != previous_generation)
       ++tool_epoch;
-    cJSON_Delete(root);
   } else if (!strcmp(type, "error")) {
     // Error payloads may contain sensitive details. Bound the diagnostic.
     ESP_LOGE(TAG, "Live error: %.*s",
@@ -539,7 +535,6 @@ void event(void *, const char *type, const char *json, size_t length) {
     error("Live API error - see USB log");
   } else if (!strcmp(type, "response.event")) {
     const auto previous_generation = photo_batch ? photo_batch->generation : 0;
-    cJSON *root = cJSON_ParseWithLength(json, length);
     publish_usage(type, root);
     const cJSON *nested = cJSON_GetObjectItemCaseSensitive(root, "event");
     auto text = [](const cJSON *object, const char *name) {
@@ -601,10 +596,9 @@ void event(void *, const char *type, const char *json, size_t length) {
         ESP_LOGE(TAG, "Responses error: %.*s",
                  static_cast<int>(std::min(length, size_t(1500))), json);
     }
-    cJSON_Delete(root);
   } else if (!strcmp(type, "session.input_transcript.delta") ||
              !strcmp(type, "session.output_transcript.delta")) {
-    live_captions::receive_delta(TAG, type, json, length, publish_transcript);
+    live_captions::receive_delta(TAG, type, root, publish_transcript);
   } else {
     ESP_LOGI(TAG, "event: %s", type);
   }
@@ -644,8 +638,10 @@ void on_data(char *data, size_t size, void *, uint16_t sid) {
     stream_id = sid;
     mark_startup(LIVE_STARTUP_DATA_CHANNEL_OPEN);
   }
-  if (live_session_receive(session, data, size) != LIVE_OK)
-    error("Invalid Live event");
+  const auto result = live_session_receive_cjson(session, data, size, event);
+  if (result != LIVE_OK)
+    error(result == LIVE_LIMIT_EXCEEDED ? "Live event exceeds limits"
+                                        : "Invalid Live event");
 }
 void on_audio(uint8_t *data, size_t size, void *) {
   if (!audio_running || !size)
@@ -1207,7 +1203,6 @@ bool prepare_transport(uint32_t network) {
   if (config.instructions)
     cfg.instructions = config.instructions;
   cfg.send = send_event;
-  cfg.on_event = event;
   if (live_session_create(&cfg, &session) != LIVE_OK) {
     error("Session allocation failed");
     return false;

@@ -29,8 +29,9 @@ int main(int argc, char **argv) {
     live_captions::append(captions, speaker, text, start, end);
   };
   auto receive = [&](const char *type, const char *json) {
-    live_captions::receive_delta("LiveVoice", type, json, strlen(json),
-                                 publish);
+    cJSON *root = cJSON_ParseWithLength(json, strlen(json));
+    live_captions::receive_delta("LiveVoice", type, root, publish);
+    cJSON_Delete(root);
   };
 
   // Distinct sentinels catch a leak from either speaker. Count decoded UTF-8

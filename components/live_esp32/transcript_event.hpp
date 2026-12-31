@@ -8,9 +8,8 @@ namespace live_captions {
 // Pass the original text to captions in either build. Only the console output
 // depends on CONFIG_LIVE_ESP32_LOG_TRANSCRIPTS.
 template <typename Publish>
-void receive_delta(const char *tag, const char *type, const char *json,
-                   size_t length, Publish publish) {
-  cJSON *root = cJSON_ParseWithLength(json, length);
+void receive_delta(const char *tag, const char *type, const cJSON *root,
+                   Publish publish) {
   const cJSON *delta = cJSON_GetObjectItemCaseSensitive(root, "delta");
   if (cJSON_IsString(delta)) {
     auto time_ms = [root](const char *name) -> uint32_t {
@@ -31,6 +30,5 @@ void receive_delta(const char *tag, const char *type, const char *json,
     ESP_LOGI(tag, "%s: %u bytes", type, unsigned(strlen(delta->valuestring)));
 #endif
   }
-  cJSON_Delete(root);
 }
 } // namespace live_captions
