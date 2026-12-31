@@ -89,6 +89,8 @@ typedef struct {
   esp_err_t (*exchange_sdp)(void *context, bool prepare, const char *offer,
                             char *answer, size_t capacity, size_t *length,
                             int *http_status);
+  /* Optional voice name (1..63 bytes). NULL selects "marin". */
+  const char *voice;
 } live_esp32_config_t;
 typedef enum {
   LIVE_STARTUP_CONTROL,

@@ -64,6 +64,7 @@ calling `live_esp32_init()`:
 | Setting | Configuration | Example configuration |
 | --- | --- | --- |
 | Frontend instructions | `instructions` | Your board-specific system prompt; `NULL` keeps the adapter default |
+| Voice | `voice` | Not set; `NULL` selects `marin` |
 | Startup greeting | `greeting` | Optional spoken welcome of up to 256 bytes, sent once inference is awake |
 | Instant Connect | `instant_connect` | Off by default. Set to `true` with preconnection enabled to prepare the WebRTC offer before Start |
 | Video input | `capture_video` | Off by default. Supply an H.264 camera callback to send video while awake |
@@ -101,9 +102,8 @@ An optional `greeting` is submitted once after the session is active using
 `session.commentary.append`, without a delegated backend call. The model may
 paraphrase it, and the user can interrupt. A new connection gets a new greeting;
 an ambiguous send failure is not retried. The cinema example opts into this.
-The voice name remains a shared adapter setting (`cfg.voice` in
-[`live_esp32.cpp`](components/live_esp32/live_esp32.cpp)); when using the portable
-C library directly, set `live_config_t.instructions` and `live_config_t.voice`.
+When using the portable C library directly, set `live_config_t.instructions` and
+`live_config_t.voice`.
 Rebuild and flash after changing settings.
 
 Boards can opt into `capture_photo` and/or declare function tools through
