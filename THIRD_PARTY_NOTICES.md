@@ -93,6 +93,37 @@ These downloaded components retain their upstream notices in the external build
 cache. Enabling additional features or distributing firmware requires retaining
 the applicable notices, including the FTL acknowledgement and nested licenses.
 
+## DOIT MZ33 integration
+
+The [speaker project](examples/doit_mz33/) includes source, localized audio
+prompts, icons and animation assets from
+[DOIT’s MZ33 application at `a8a6338`](https://github.com/doit-open-org/dahuangfeng-xiaozhi/tree/a8a633860465ba8a91ffaad9b4a031c93c5e6487).
+Changes integrate this checkout's Live SDK, private provisioning, the UI and
+7014 linker tables and a board-specific ESP-IDF build.
+
+- The [upstream MIT notice](examples/doit_mz33/LICENSE) credits Shenzhen
+  Xinzhi Future Technology Co., Ltd. and project contributors. The
+  [page manager](examples/doit_mz33/ui/page_manager/LICENSE) carries GPLv3
+  and credits FASTSHIFT's X-TRACK PageManager. The JD9855 driver retains
+  Espressif Apache-2.0 notices. See the [gifdec public-domain notice](examples/doit_mz33/main/display/lvgl_display/gif/LICENSE.txt).
+- The local 78 Wi-Fi and Opus components retain their MIT manifest declarations.
+  See the [resampler notice](examples/doit_mz33/components/78__esp-opus-encoder/include/resampler_structs.h)
+  and the [ML307 license file](examples/doit_mz33/components/78__esp-ml307/LICENSE).
+- The music cover uses the [LVGL 9.3.0 demo image](https://github.com/lvgl/lvgl/blob/v9.3.0/demos/music/assets/img_lv_demo_music_cover_1.c)
+  under [MIT](examples/doit_mz33/ui/page/music_fft/LICENCE.txt).
+  The [Noto Sans SC digit subsets](examples/doit_mz33/ui/assert/font/) carry
+  the [SIL Open Font License 1.1](examples/doit_mz33/ui/assert/font/OFL.txt).
+  The 80 px clock subset was generated from LVGL 9.3.0's Noto Sans SC Regular
+  test font with the conversion options recorded in the C source.
+- The [component lock](examples/doit_mz33/dependencies.lock) records registry
+  sources, versions and hashes, including LVGL 9.3.0 (MIT), the 78 Opus
+  components, vendor fonts and Espressif multimedia components. The product
+  resolves `esp_audio_codec` 2.5.0 through GMF, `esp-sr` 2.1.5 and
+  `esp_new_jpeg` 0.6.1. These carry Espressif-product-only terms.
+  Consult the downloaded component licenses for device-specific terms.
+- Review nested licenses and asset rights before redistributing a combined
+  firmware image. The example ships source assets and no prebuilt firmware.
+
 ## Sonatino integration
 
 The screenless Sonatino example uses ESP-IDF 5.5.6, the shared protocol and
@@ -140,9 +171,9 @@ portable transport. Do not redistribute them for use on non-Espressif hardware.
 
 | Component | Reviewed version | Resolved by | License |
 | --- | --- | --- | --- |
-| `espressif/esp_audio_codec` | 2.4.1 (S3); 2.6.2 (Mosaico) | All seven device examples | [Espressif Modified MIT](https://components.espressif.com/components/espressif/esp_audio_codec/versions/2.4.1/license) |
+| `espressif/esp_audio_codec` | 2.4.1 (other S3 boards), 2.5.0 (DOIT MZ33), 2.6.2 (Mosaico) | All device examples | [Espressif Modified MIT](https://components.espressif.com/components/espressif/esp_audio_codec/versions/2.4.1/license) |
 | `espressif/esp_video` | 2.0.1 (M5Stack/StackChan); 2.5.0 (Mosaico) | Camera examples | [Espressif MIT](https://components.espressif.com/components/espressif/esp_video/versions/2.0.1/license) |
-| `espressif/esp_new_jpeg` | 1.0.2 | M5Stack/StackChan and Mosaico camera; Waveshare launcher and round-board adapter; StackChan cinema playback | [Espressif MIT](https://components.espressif.com/components/espressif/esp_new_jpeg/versions/1.0.2/license) |
+| `espressif/esp_new_jpeg` | 0.6.1 (DOIT MZ33), 1.0.2 (others) | DOIT MZ33, M5Stack/StackChan and Mosaico camera; Waveshare launcher and round-board adapter; StackChan cinema playback | [Espressif MIT](https://components.espressif.com/components/espressif/esp_new_jpeg/versions/1.0.2/license) |
 
 The inherited launcher also resolves the following components. These versions
 record the inspected build, not additional pins: transitive constraints can
