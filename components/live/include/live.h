@@ -123,6 +123,10 @@ live_result_t live_session_mute(live_session_t *session, bool muted);
  * No Responses delegation is needed. Call outside event callbacks. */
 live_result_t live_session_commentary(live_session_t *session,
                                       const char *text);
+/* Test the session configuration for a named client function. Does not
+ * allocate, and excludes hosted tools. May be called from event callbacks. */
+bool live_session_has_function_tool(const live_session_t *session,
+                                    const char *name);
 /* Queue a Responses input item, including a multimodal function_call_output.
  * The complete wire envelope must fit LIVE_MAX_JSON_BYTES. Does not continue
  * generation; submit every pending tool result before response_create. */

@@ -545,7 +545,7 @@ void event(void *, const char *type, const char *json, size_t length) {
         if (!strcmp(text(item, "type"), "function_call")) {
           const char *name = text(item, "name"),
                      *args = text(item, "arguments");
-          const char *reason = !live_tools::declared(tools_json, name)
+          const char *reason = !live_session_has_function_tool(session, name)
                                    ? "Unknown client tool."
                                : !strcmp(name, "capture_photo") &&
                                        !live_photo::empty_arguments(args)

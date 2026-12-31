@@ -15,6 +15,7 @@ struct Transport {
     ++t.sends;
     t.sent.assign(json, length);
     if (t.reenter) {
+      assert(live_session_has_function_tool(t.session, "capture_photo"));
       assert(live_session_response_create(t.session) == LIVE_BUSY);
       assert(live_session_response_item(t.session, "{}", 2) == LIVE_BUSY);
       assert(live_session_destroy(t.session) == LIVE_BUSY);
@@ -118,6 +119,7 @@ static void protocol() {
   cfg.responses_tools_json = nullptr;
   assert(live_session_create(&cfg, &t.session) == LIVE_OK);
   assert(live_session_response_create(t.session) == LIVE_INVALID_STATE);
+  assert(!live_session_has_function_tool(t.session, "capture_photo"));
 }
 
 int main() {

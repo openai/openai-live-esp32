@@ -538,6 +538,23 @@ static bool responses_enabled(const live_session_t *s) {
   return type && !strcmp(type, "responses");
 }
 
+bool live_session_has_function_tool(const live_session_t *s, const char *name) {
+  if (!s || !name || !*name)
+    return false;
+  const cJSON *delegation = field(s->config, "delegation");
+  const cJSON *tools = field(field(delegation, "responses"), "tools");
+  const cJSON *tool;
+  cJSON_ArrayForEach(tool, tools) {
+    const char *declared = string_field(tool, "name");
+    if (declared && !strcmp(declared, name)) {
+      const char *type = string_field(tool, "type");
+      if (type && !strcmp(type, "function"))
+        return true;
+    }
+  }
+  return false;
+}
+
 live_result_t live_session_response_item(live_session_t *s, const char *json,
                                          size_t length) {
   if (!s)

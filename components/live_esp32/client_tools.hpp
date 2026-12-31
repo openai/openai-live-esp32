@@ -52,17 +52,4 @@ inline bool configure(const char *extra, bool photo, std::string &wire) {
   cJSON_Delete(all);
   return ok;
 }
-
-inline bool declared(const std::string &wire, const char *name) {
-  if (!name || !*name)
-    return false;
-  cJSON *list = cJSON_Parse(wire.c_str());
-  bool found = false;
-  for (auto *item = list ? list->child : nullptr; item; item = item->next) {
-    const auto *n = cJSON_GetObjectItemCaseSensitive(item, "name");
-    found |= cJSON_IsString(n) && !strcmp(n->valuestring, name);
-  }
-  cJSON_Delete(list);
-  return found;
-}
 } // namespace live_tools

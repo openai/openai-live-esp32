@@ -1,6 +1,7 @@
 #include "MotionPolicy.hpp"
 #include "client_tools.hpp"
 #include <cassert>
+#include <cstdlib>
 #include <string>
 #include <vector>
 using namespace stackchan;
@@ -133,9 +134,6 @@ int main() {
   assert(!response(reply, sizeof(reply), 1, 2));
   std::string wire;
   assert(live_tools::configure(TOOLS_JSON, true, wire));
-  assert(live_tools::declared(wire, "look_at"));
-  assert(live_tools::declared(wire, "capture_photo"));
-  assert(!live_tools::declared(wire, "rotate_forever"));
   assert(wire.size() < 4096);
   live_config_t cfg{};
   cfg.model = "fixture-live";
@@ -145,6 +143,20 @@ int main() {
   cfg.send = [](void *, const char *, size_t) { return 0; };
   live_session_t *session = nullptr;
   assert(live_session_create(&cfg, &session) == LIVE_OK);
+  wire.clear(); // The session owns the declarations after creation.
+  // Looking up a board function must still work when no heap is available
+  // for another copy of its declaration.
+  cJSON_Hooks reject_allocations{
+      [](size_t) -> void * { return nullptr; }, std::free};
+  cJSON_InitHooks(&reject_allocations);
+  assert(live_session_has_function_tool(session, "look_at"));
+  assert(live_session_has_function_tool(session, "capture_photo"));
+  assert(!live_session_has_function_tool(session, "rotate_forever"));
+  assert(!live_session_has_function_tool(session, "web_search"));
+  assert(!live_session_has_function_tool(session, nullptr));
+  assert(!live_session_has_function_tool(session, ""));
+  assert(!live_session_has_function_tool(nullptr, "look_at"));
+  cJSON_InitHooks(nullptr);
   char offer[LIVE_MAX_JSON_BYTES];
   assert(live_session_offer(session, "v=0\r\n", offer, sizeof(offer)) ==
          LIVE_OK);
