@@ -132,6 +132,12 @@ The BSP resolves storage and graphics dependencies even where this app does not
 initialize their functionality. Preserve the downloaded source notices and
 review the actual linked set before distributing a firmware image.
 
+## ESP Board Manager example
+
+The [example](examples/bmgr) uses Espressif's [ESP Board Manager](https://github.com/espressif/esp-board-manager) and the board definitions resolved by the ESP Component Registry. The application does not bundle the board packages or generated drivers. The small status glyphs in `StatusView.hpp` were drawn for this example and use the repository license.
+
+The P4X build also resolved `esp_wifi_remote` 1.6.5 and `esp_hosted` 2.13.1 (Apache-2.0). Board selection changes the hardware dependencies. Consult the generated `dependencies.lock` and the individual component licenses for the selected build.
+
 ## Device-only dependencies
 
 The following components have terms limited to use with Espressif products.
@@ -140,9 +146,10 @@ portable transport. Do not redistribute them for use on non-Espressif hardware.
 
 | Component | Reviewed version | Resolved by | License |
 | --- | --- | --- | --- |
-| `espressif/esp_audio_codec` | 2.4.1 (S3); 2.6.2 (Mosaico) | All seven device examples | [Espressif Modified MIT](https://components.espressif.com/components/espressif/esp_audio_codec/versions/2.4.1/license) |
-| `espressif/esp_video` | 2.0.1 (M5Stack/StackChan); 2.5.0 (Mosaico) | Camera examples | [Espressif MIT](https://components.espressif.com/components/espressif/esp_video/versions/2.0.1/license) |
-| `espressif/esp_new_jpeg` | 1.0.2 | M5Stack/StackChan and Mosaico camera; Waveshare launcher and round-board adapter; StackChan cinema playback | [Espressif MIT](https://components.espressif.com/components/espressif/esp_new_jpeg/versions/1.0.2/license) |
+| `espressif/esp_board_manager`, `espressif/esp_boards`, `espressif/esp_codec_dev` | 1.0.0-beta2, 1.0.0-beta1, 2.0.0-rc2 respectively | ESP Board Manager example | Espressif Modified MIT in each downloaded `LICENSE` |
+| `espressif/esp_audio_codec` | 2.4.1 (S3 and P4), 2.6.2 (S31) | All device examples | [Espressif Modified MIT](https://components.espressif.com/components/espressif/esp_audio_codec/versions/2.4.1/license) |
+| `espressif/esp_video` | 2.0.1 (M5Stack/StackChan), 2.5.0 (Mosaico), 2.6.0 (ESP Board Manager) | Camera examples | [Espressif MIT](https://components.espressif.com/components/espressif/esp_video/versions/2.0.1/license) |
+| `espressif/esp_new_jpeg` | 1.0.2 | M5Stack/StackChan, Mosaico and ESP Board Manager cameras, Waveshare launcher and round-board adapter, StackChan cinema playback | [Espressif MIT](https://components.espressif.com/components/espressif/esp_new_jpeg/versions/1.0.2/license) |
 
 The inherited launcher also resolves the following components. These versions
 record the inspected build, not additional pins: transitive constraints can

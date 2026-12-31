@@ -136,4 +136,7 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
-    prepare(parser.parse_args().destination.resolve())
+    parser.add_argument("--native-crypto", action="store_true",
+                        help="Use the Mbed TLS 4 port for ESP-IDF 6")
+    args = parser.parse_args()
+    prepare(args.destination.resolve(), native_crypto=args.native_crypto)

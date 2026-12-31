@@ -1,0 +1,20 @@
+dependencies:
+  espressif/esp_board_manager: "1.0.0-beta2"
+  espressif/esp_new_jpeg: "==1.0.2"
+  espressif/esp_codec_dev: "2.0.0-rc2"
+  espressif/esp_audio_codec:
+    version: "2.6.2"
+    rules:
+      - if: "target == esp32s31"
+  espressif/cjson:
+    version: "1.7.19~2"
+    rules:
+      - if: "target in [esp32p4, esp32s31]"
+  espressif/esp_wifi_remote:
+    version: ">=0.10,<2.0"
+    rules:
+      - if: "target == esp32p4"
+  espressif/esp_hosted:
+    version: "~2"
+    rules:
+      - if: "target == esp32p4"
