@@ -36,7 +36,8 @@ int ports_get_host_addr(Address *addr, const char *iface_prefix) {
 
 #if defined(ESP_PLATFORM)
   (void)iface_prefix;
-  esp_netif_t *netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+  // The interface that carries outgoing traffic: Wi-Fi, Ethernet or any other.
+  esp_netif_t *netif = esp_netif_get_default_netif();
   esp_netif_ip_info_t info;
   if (addr->family == AF_INET && netif &&
       esp_netif_get_ip_info(netif, &info) == ESP_OK && info.ip.addr) {
