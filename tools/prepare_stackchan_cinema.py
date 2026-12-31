@@ -485,10 +485,45 @@ def prepare_one(c, root, key, caption_model, metadata_only=False):
         "sha256": hashlib.sha256(film).hexdigest(),
         "audio": False,
     }
-    (folder / "film.tmp").write_bytes(film)
-    (folder / "film.tmp").replace(folder / "film.scf")
+    save_film(folder, film)
     save_json(record, result)
     return result
+
+
+def save_film(folder, film):
+    temporary = folder / "film.tmp"
+    temporary.write_bytes(film)
+    temporary.replace(folder / "film.scf")
+
+
+def cached_film(root, record):
+    clip_id = record["archive"]["id"]
+    folder = root / "clips" / clip_id
+
+    def matches(data):
+        return (
+            len(data) == record["bytes"]
+            and hashlib.sha256(data).hexdigest() == record["sha256"]
+        )
+
+    try:
+        film = (folder / "film.scf").read_bytes()
+    except FileNotFoundError:
+        pass
+    else:
+        if matches(film):
+            return film
+
+    # Resumed selections skip prepare_one. Recover only the exact selected film.
+    files = sorted(folder.glob("frame-*.jpg"))
+    try:
+        film = make_film([path.read_bytes() for path in files])
+    except ValueError as exc:
+        raise ValueError(f"Cannot rebuild cached movie for {clip_id}: {exc}") from exc
+    if not matches(film):
+        raise ValueError(f"Cached frames do not match the record for {clip_id}")
+    save_film(folder, film)
+    return film
 
 
 def export_metadata(records, pack, digest):
@@ -620,9 +655,7 @@ def export(records, root, word_vectors, fallback_count, potion_model=None):
             nearest = np.argsort(-row, kind="stable")[:count].tolist()
             neighbors_all.append(nearest + [index] * (8 - count))
     for i, r in enumerate(records):
-        film = (root / "clips" / r["archive"]["id"] / "film.scf").read_bytes()
-        if len(film) != r["bytes"] or hashlib.sha256(film).hexdigest() != r["sha256"]:
-            raise ValueError("Cached movie does not match its record")
+        film = cached_film(root, r)
         movie_path = pack / media_path(i)
         movie_path.parent.mkdir(exist_ok=True)
         movie_path.write_bytes(film)
