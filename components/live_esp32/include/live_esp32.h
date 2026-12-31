@@ -109,7 +109,11 @@ typedef enum {
   LIVE_STARTUP_STAGE_COUNT
 } live_startup_stage_t;
 typedef struct {
-  bool busy, active, muted, finalized;
+  bool busy, active;
+  /* Latest local mute request, visible while connecting and before the
+   * controller sends the corresponding command. Safe to use for toggles. */
+  bool muted;
+  bool finalized;
   bool preconnect_ready, preconnect_pending, https_preconnected;
   bool instant_ready, instant_used, video_active;
   uint32_t video_frames_sent, video_frames_skipped, video_errors;

@@ -4,6 +4,7 @@
 #include "instant_connect.hpp"
 #include "playout.hpp"
 #include "preconnect.hpp"
+#include "session_control.hpp"
 #include "startup_greeting.hpp"
 #include "transcript.hpp"
 #include "usage.hpp"
@@ -66,8 +67,8 @@ std::atomic<uint32_t> network_generation{0};
 live_https::Preconnect<live_https::TlsTransport> preconnection;
 using PreconnectState = decltype(preconnection)::State;
 std::atomic<bool> preconnect_ready{false}, preconnect_pending{false};
-std::atomic<bool> initialized{false}, starting{false}, stop{false},
-    muted{false};
+std::atomic<bool> initialized{false}, stop{false};
+live_voice::SessionControl controls;
 std::atomic<bool> audio_running{false}, capture_done{true}, playback_done{true};
 std::atomic<bool> connected{false}, failed{false};
 TaskHandle_t controller = nullptr;
@@ -176,7 +177,8 @@ void photo_worker(void *) {
     if (photo_phase.load() == PhotoPhase::video_queued) {
       video.result = ESP_ERR_INVALID_STATE;
       video.length = 0;
-      if (!stop && !failed && !muted && video.scheduled == video.epoch.load()) {
+      if (!stop && !failed && !controls.muted() &&
+          video.scheduled == video.epoch.load()) {
         // Reuse one output buffer for the entire awake interval, including
         // samples that ultimately need no transmission.
         if (!video.frame)
@@ -273,7 +275,7 @@ void publish_photo_job() {
 void service_video(bool awake) {
   if (!config.capture_video)
     return;
-  const bool enabled = awake && !stop && !failed && !muted;
+  const bool enabled = awake && !stop && !failed && !controls.muted();
   if (enabled != video.active) {
     video.active = enabled;
     ++video.epoch;
@@ -372,7 +374,7 @@ void service_photos() {
     free(job.output);
     job.output = nullptr;
     if (job.owns_start)
-      starting = false;
+      controls.finish();
     photo_phase = PhotoPhase::idle;
   }
   if (!session || stop || failed || live_session_state(session) != LIVE_ACTIVE)
@@ -467,6 +469,8 @@ void inference_status() {
   portENTER_CRITICAL(&status_lock);
   status.active = true;
   status.standby = standby;
+  // The controller's message describes the last successful send. The public
+  // status snapshot independently exposes the latest local request.
   const bool mic_muted = status.muted;
   portEXIT_CRITICAL(&status_lock);
   message(mic_muted ? "Microphone muted"
@@ -698,8 +702,7 @@ void capture(void *) {
     portENTER_CRITICAL(&status_lock);
     status.mic_peak = peak;
     portEXIT_CRITICAL(&status_lock);
-    if (muted)
-      memset(pcm, 0, sizeof(pcm));
+    controls.silence_if_muted(pcm);
     esp_audio_enc_in_frame_t in{};
     in.buffer = reinterpret_cast<uint8_t *>(pcm);
     in.len = sizeof(pcm);
@@ -1281,7 +1284,7 @@ void idle_instant() {
   discard_preparation();
   const uint32_t network = network_generation.load();
   const auto now = esp_timer_get_time();
-  if (!(network & 1u) || now < retry_instant_at || starting)
+  if (!(network & 1u) || now < retry_instant_at || controls.busy())
     return;
   preparing = true;
   instant_pending = true;
@@ -1328,7 +1331,6 @@ void run_session() {
   status.usage = usage.snapshot;
   live_captions::clear(transcripts);
   status.transcript_revision = transcripts.revision;
-  status.busy = true;
   status.network_required = true;
   status.startup_available = true;
   std::fill_n(status.startup_ms, LIVE_STARTUP_STAGE_COUNT, UINT32_MAX);
@@ -1381,7 +1383,7 @@ void run_session() {
           ++status.control_cycle_over_20ms;
         portEXIT_CRITICAL(&status_lock);
       }
-      if (video.active && (stop || muted))
+      if (video.active && (stop || controls.muted()))
         service_video(false);
       if (peer_connection_loop(peer) < 0)
         failed = true;
@@ -1437,7 +1439,7 @@ void run_session() {
       if (greeting_result != LIVE_OK)
         ESP_LOGW(TAG, "Startup greeting send failed: %d; no automatic retry",
                  int(greeting_result));
-      const bool requested_mute = muted.load();
+      const bool requested_mute = controls.muted();
       if (!closing && state == LIVE_ACTIVE && requested_mute != applied_mute) {
         if (live_session_mute(session, requested_mute) == LIVE_OK) {
           applied_mute = requested_mute;
@@ -1573,10 +1575,9 @@ cleanup:
   portENTER_CRITICAL(&status_lock);
   status.active = false;
   status.standby = false;
-  status.busy = false;
   status.network_required = false;
   portEXIT_CRITICAL(&status_lock);
-  starting = false;
+  controls.finish();
   ESP_LOGI(TAG,
            "resources phase=after heap=%lu internal=%lu largest=%lu tasks=%u",
            (unsigned long)esp_get_free_heap_size(),
@@ -1600,7 +1601,6 @@ void audio_diagnostic() {
   status = {};
   live_captions::clear(transcripts);
   status.transcript_revision = transcripts.revision;
-  status.busy = true;
   portEXIT_CRITICAL(&status_lock);
   message("Audio check - playing test tone");
   if (config.audio_open(config.context) == ESP_OK && open_codecs()) {
@@ -1682,10 +1682,7 @@ void audio_diagnostic() {
            uxTaskGetStackHighWaterMark(nullptr));
   close_codecs();
   config.audio_close(config.context);
-  portENTER_CRITICAL(&status_lock);
-  status.busy = false;
-  portEXIT_CRITICAL(&status_lock);
-  starting = false;
+  controls.finish();
 }
 void jitter_diagnostic() {
   const bool burst = test_burst.load();
@@ -1693,7 +1690,6 @@ void jitter_diagnostic() {
   status = {};
   live_captions::clear(transcripts);
   status.transcript_revision = transcripts.revision;
-  status.busy = true;
   portEXIT_CRITICAL(&status_lock);
   failed = false;
   connected = false;
@@ -1778,10 +1774,7 @@ void jitter_diagnostic() {
   config.audio_close(config.context);
   message(ok ? "Receive-jitter test complete"
              : "Receive-jitter test stopped or failed");
-  portENTER_CRITICAL(&status_lock);
-  status.busy = false;
-  portEXIT_CRITICAL(&status_lock);
-  starting = false;
+  controls.finish();
 }
 void control(void *) {
   for (;;) {
@@ -1826,7 +1819,7 @@ void control(void *) {
         }
         message(ok ? "Peer lifecycle test passed"
                    : "Peer lifecycle test failed");
-        starting = false;
+        controls.finish();
       } else if (test_jitter) {
         preconnection.clear();
         publish_preconnect();
@@ -1950,16 +1943,9 @@ esp_err_t live_esp32_init(const live_esp32_config_t *cfg) {
   return ESP_OK;
 }
 esp_err_t live_esp32_start(void) {
-  bool expected = false;
-  if (!initialized || !starting.compare_exchange_strong(expected, true))
+  if (!initialized || !controls.try_start())
     return ESP_ERR_INVALID_STATE;
   stop = false;
-  // Reset here, not when the controller picks up the request. It can still be
-  // preparing a connection, and a mute accepted meanwhile must hold.
-  muted = false;
-  portENTER_CRITICAL(&status_lock);
-  status.muted = false;
-  portEXIT_CRITICAL(&status_lock);
   test_audio = false;
   test_jitter = false;
   test_peer = false;
@@ -1969,8 +1955,7 @@ esp_err_t live_esp32_start(void) {
   return ESP_OK;
 }
 esp_err_t live_esp32_audio_test(void) {
-  bool expected = false;
-  if (!initialized || !starting.compare_exchange_strong(expected, true))
+  if (!initialized || !controls.try_diagnostic())
     return ESP_ERR_INVALID_STATE;
   stop = false;
   test_audio = true;
@@ -1981,8 +1966,7 @@ esp_err_t live_esp32_audio_test(void) {
   return ESP_OK;
 }
 esp_err_t live_esp32_peer_test(void) {
-  bool expected = false;
-  if (!initialized || !starting.compare_exchange_strong(expected, true))
+  if (!initialized || !controls.try_diagnostic())
     return ESP_ERR_INVALID_STATE;
   test_audio = false;
   test_jitter = false;
@@ -1992,8 +1976,7 @@ esp_err_t live_esp32_peer_test(void) {
   return ESP_OK;
 }
 static esp_err_t start_jitter_test(bool burst) {
-  bool expected = false;
-  if (!initialized || !starting.compare_exchange_strong(expected, true))
+  if (!initialized || !controls.try_diagnostic())
     return ESP_ERR_INVALID_STATE;
   stop = false;
   test_audio = false;
@@ -2020,7 +2003,7 @@ void live_esp32_stop(void) {
     xSemaphoreGive(control_wake);
 }
 void live_esp32_mute(bool value) {
-  muted = value;
+  controls.set_muted(value);
   if (initialized)
     xSemaphoreGive(control_wake);
 }
@@ -2047,11 +2030,12 @@ void live_esp32_status(live_esp32_status_t *out) {
     return;
   portENTER_CRITICAL(&status_lock);
   *out = status;
+  // Buttons need the latest local intent, even before the controller starts
+  // or sends the mute command. A delayed send must not undo a newer toggle.
+  controls.snapshot(out->busy, out->muted);
   out->transcript_has_text = transcripts.count != 0;
   out->transcript_speaker = transcripts.last_speaker;
   portEXIT_CRITICAL(&status_lock);
-  // Expose a queued start immediately, before the controller task runs.
-  out->busy = out->busy || starting.load();
   out->instant_ready = instant_ready.load();
   out->preconnect_ready = preconnect_ready.load() || out->instant_ready;
   out->preconnect_pending = preconnect_pending.load() || instant_pending.load();
@@ -2128,8 +2112,7 @@ esp_err_t live_esp32_photo_test(void) {
   photo_job = {};
   photo_job.diagnostic = true;
   snprintf(photo_job.call_id, sizeof(photo_job.call_id), "diagnostic");
-  bool idle = false;
-  photo_job.owns_start = starting.compare_exchange_strong(idle, true);
+  photo_job.owns_start = controls.try_diagnostic();
   publish_photo_job();
   return ESP_OK;
 }

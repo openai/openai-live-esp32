@@ -105,7 +105,11 @@ one second, including during shutdown. Capture and playback run on separate
 tasks, exchanging bounded queues with the controller, which owns every peer/core
 call and sends queued microphone packets. No separate sender calls the transport.
 The adapter is a process-lifetime
-singleton; `start`, `stop`, and `mute` are nonblocking GUI-safe operations.
+singleton. Start, stop, and mute are nonblocking GUI-safe operations.
+Each accepted start begins unmuted. Once the adapter reports `busy`, you can
+mute while it connects. `live_esp32_status()` reports the local request in
+`muted` immediately, so a second toggle can undo the first before the controller
+sends a command. A rejected start leaves the current mute unchanged.
 
 Playback primes a bounded PCM reserve using actual decoded sample counts,
 then lets the speaker's blocking writes pace playback. Set `playout_buffer_ms`
