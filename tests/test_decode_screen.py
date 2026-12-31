@@ -31,6 +31,24 @@ class ScreenshotTest(unittest.TestCase):
         self.assertEqual(set(chunks), {b"IHDR", b"IDAT", b"IEND"})
         self.assertEqual(zlib.decompress(chunks[b"IDAT"]), b"\0\xff\0\0\0\xff\0")
 
+    def test_interrupted_capture_is_not_combined_with_retry(self):
+        # The partial red row plus the complete green capture would happen to
+        # fill the interrupted frame if its stale width and stride were reused.
+        partial = "LVGL_RGB565 2 1 4\nLVGL_DATA 00f8\n"
+        retry = "LVGL_RGB565 1 1 2\r\nLVGL_DATA e007\r\nLVGL_END\r\n"
+        self.assertEqual(decoder.decode(partial + retry), decoder.decode(retry))
+
+    def test_index_counts_only_terminated_captures(self):
+        first = "LVGL_RGB565 1 1 2\nLVGL_DATA 00f8\nLVGL_END\n"
+        partial = "LVGL_RGB565 1 1 2\nLVGL_DATA 0000\n"
+        retry = "LVGL_RGB565 1 1 2\nLVGL_DATA e007\nLVGL_END\n"
+        log = first + partial + retry + partial
+        self.assertEqual(decoder.decode(log, 0), decoder.decode(first))
+        self.assertEqual(decoder.decode(log, 1), decoder.decode(retry))
+        self.assertEqual(decoder.decode(log), decoder.decode(retry))
+        with self.assertRaises(IndexError):
+            decoder.decode(log, 2)
+
     def test_incomplete_or_invalid(self):
         for text in [
             "no capture",

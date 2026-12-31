@@ -12,12 +12,20 @@ from pathlib import Path
 
 
 def decode(text: str, index: int = -1) -> bytes:
-    captures = re.findall(
-        r"LVGL_RGB565 (\d+) (\d+) (\d+)\r?\n(.*?)LVGL_END", text, re.S
-    )
+    captures = []
+    header = None
+    for marker in re.finditer(r"LVGL_RGB565 (\d+) (\d+) (\d+)\r?\n|LVGL_END", text):
+        if marker[1] is not None:
+            # A new screenshot supersedes one interrupted before its end marker.
+            header = marker
+        elif header is not None:
+            captures.append((header, marker.start()))
+            header = None
     if not captures:
         raise ValueError("No complete screenshot; wait for LVGL_END")
-    width, height, stride, body = captures[index]
+    header, end = captures[index]
+    body = text[header.end() : end]
+    width, height, stride = header.groups()
     width, height, stride = int(width), int(height), int(stride)
     if not (0 < width <= 4096 and 0 < height <= 4096 and 2 * width <= stride <= 8192):
         raise ValueError("Invalid framebuffer dimensions")
