@@ -21,7 +21,12 @@ the vendor launcher; Brookesia, Xiaozhi apps, and downloaded media are not neede
 
 The initial Start button is 260 × 100 pixels. During a session it becomes a
 compact Stop button, with a visible color change when connected and 16 pixels
-of extra touch padding. Cyan user captions and sand assistant captions use
+of extra touch padding. A tap must begin and end on the same action. For
+example, releasing Stop after a disconnect cannot start another call. The
+USB log identifies accepted starts as touch or USB. Commands must end with
+LF or CRLF. Malformed lines are discarded in full.
+
+Cyan user captions and sand assistant captions use
 28-pixel Roboto with a [Chinese and Japanese fallback](../common/fonts/README.md)
 inside the circle. A full page clears and
 continues from the top. After stopping, the screen shows model names, voice
