@@ -35,7 +35,7 @@
 const canvas = document.querySelector('#screen'), ctx = canvas.getContext('2d');
 const state = document.querySelector('#state'), record = document.querySelector('#record');
 const mirror = document.querySelector('#mirror');
-let etag = '', enabled = true, recording = null, stream = null, chunks = [], image;
+let etag = '', enabled = true, connected = false, recording = null, stream = null, chunks = [], image;
 let hasFrame = false;
 // The private launch file supplies the per-run capability in a URL fragment,
 // which is never sent to the HTTP server. Keep it only in this tab's session
@@ -46,10 +46,27 @@ try {
   if (accessToken) sessionStorage.setItem('screen-mirror-token', accessToken);
   else accessToken = sessionStorage.getItem('screen-mirror-token');
 } catch (_) { /* Mirroring still works when browser storage is disabled. */ }
+function canRecord() {
+  return Boolean(accessToken && hasFrame && connected && enabled && window.MediaRecorder);
+}
+function resetRecording() {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  recording = stream = null;
+  chunks = [];
+  record.textContent = 'Record screen';
+  record.classList.remove('recording');
+}
 function lockViewer() {
+  connected = false;
   state.textContent = 'Open the private viewer link printed by the Python helper';
   mirror.disabled = true;
   record.disabled = !recording;
+}
+function viewerStopped() {
+  connected = false;
+  mirror.disabled = true;
+  record.disabled = !recording;
+  state.textContent = 'Viewer stopped — restart the Python helper';
 }
 async function viewerFetch(path, options = {}) {
   const response = await fetch(path, {...options, headers: {
@@ -67,18 +84,22 @@ async function poll() {
     // One conditional request carries both status and changed pixels. Idle
     // polls have no frame body, and reconnects get a new generation in the ETag.
     const response = await viewerFetch('/frame', {headers: {'If-None-Match': etag}});
-    if (response.status === 401) { lockViewer(); return; }
+    if (response.status === 401 || !accessToken) { lockViewer(); return; }
     if (response.status !== 200 && response.status !== 204) throw Error('Frame request failed');
-    const connected = response.headers.get('X-Connected') === '1';
+    connected = response.headers.get('X-Connected') === '1';
     const ready = response.headers.get('X-Ready') === '1';
     enabled = response.headers.get('X-Enabled') === '1';
+    mirror.disabled = false;
     mirror.textContent = enabled ? 'Pause mirror' : 'Resume mirror';
     state.textContent = !connected ? 'USB disconnected — waiting to reconnect' :
       !enabled ? 'Mirror paused' : !ready ? 'USB connected · Waiting for screen' : 'USB connected · Mirroring';
     if (response.status === 200) {
       const w = Number(response.headers.get('X-Width')), h = Number(response.headers.get('X-Height'));
       const raw = new Uint8Array(await response.arrayBuffer());
-      if (raw.length !== w * h * 2) throw Error('Incomplete frame');
+      if (!accessToken) { lockViewer(); return; }
+      if (!Number.isInteger(w) || w <= 0 || !Number.isInteger(h) || h <= 0 || raw.length !== w * h * 2) {
+        throw Error('Incomplete frame');
+      }
       if (!image || image.width !== w || image.height !== h) {
         canvas.width = w; canvas.height = h; image = ctx.createImageData(w, h);
       }
@@ -89,19 +110,19 @@ async function poll() {
         image.data[q+2] = (b << 3) | (b >> 2); image.data[q+3] = 255;
       }
       ctx.putImageData(image, 0, 0);
-      etag = response.headers.get('ETag');
+      etag = response.headers.get('ETag') || '';
       hasFrame = true;
     }
-    record.disabled = !recording && (!hasFrame || !connected || !enabled || !window.MediaRecorder);
-  } catch (e) { state.textContent = 'Viewer stopped — restart the Python helper'; }
+    record.disabled = !recording && !canRecord();
+  } catch (e) { viewerStopped(); }
   setTimeout(poll, 40);
 }
 mirror.onclick = async () => {
   try {
     const response = await viewerFetch(enabled ? '/mirror/off' : '/mirror/on', {method:'POST'});
-    if (response.status === 401) lockViewer();
+    if (response.status === 401 || !accessToken) lockViewer();
     else if (!response.ok) throw Error('Mirror control failed');
-  } catch (_) { state.textContent = 'Viewer stopped — restart the Python helper'; }
+  } catch (_) { viewerStopped(); }
 };
 document.querySelector('#fullscreen').onclick = () => document.querySelector('#stage').requestFullscreen();
 record.onclick = () => {
@@ -111,17 +132,31 @@ record.onclick = () => {
     if (!mimeType) throw Error('Use Chrome or another browser with MediaRecorder support');
     stream = canvas.captureStream(30);
     chunks = [];
-    recording = new MediaRecorder(stream, {mimeType, videoBitsPerSecond: 4000000});
-    recording.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
-    recording.onstop = () => {
-      const blob = new Blob(chunks, {type:mimeType}), url = URL.createObjectURL(blob), a = document.createElement('a');
-      a.href = url; a.download = 'waveshare-demo-' + new Date().toISOString().replace(/[:.]/g,'-') + (mimeType.includes('mp4') ? '.mp4' : '.webm');
-      a.click(); setTimeout(() => URL.revokeObjectURL(url), 60000);
-      stream.getTracks().forEach(t => t.stop());
-      recording = stream = null; chunks = []; record.textContent = 'Record screen'; record.classList.remove('recording');
+    const recorder = new MediaRecorder(stream, {mimeType, videoBitsPerSecond: 4000000});
+    let failed = false;
+    recording = recorder;
+    recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+    recorder.onerror = e => {
+      failed = true;
+      if (recording !== recorder) return;
+      resetRecording();
+      record.disabled = !canRecord();
+      state.textContent = (e.error && e.error.message) || 'Recording failed';
     };
-    recording.start(1000); record.textContent = 'Stop & save'; record.classList.add('recording');
-  } catch(e) { state.textContent = e.message; if (stream) stream.getTracks().forEach(t => t.stop()); recording = stream = null; }
+    recorder.onstop = () => {
+      if (!failed && chunks.length) {
+        const blob = new Blob(chunks, {type:mimeType}), url = URL.createObjectURL(blob), a = document.createElement('a');
+        a.href = url; a.download = 'waveshare-demo-' + new Date().toISOString().replace(/[:.]/g,'-') + (mimeType.includes('mp4') ? '.mp4' : '.webm');
+        a.click(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+      }
+      if (recording === recorder) {
+        resetRecording();
+        record.disabled = !canRecord();
+      }
+    };
+    record.textContent = 'Stop & save'; record.classList.add('recording');
+    recorder.start(1000);
+  } catch(e) { state.textContent = e.message; resetRecording(); record.disabled = !canRecord(); }
 };
 // Repaint unchanged pixels too, so a static transcript records for its real duration.
 setInterval(() => { if (recording && image) ctx.putImageData(image, 0, 0); }, 1000/30);
