@@ -12,6 +12,19 @@ static void touch() {
   assert(action(true, false) == Action::Stop);
   assert(action(true, true) == Action::Stop);
 
+  // Exercise every visible action, controller state at press and release
+  // state, including a stale label before the next GUI refresh.
+  constexpr Action actions[] = {Action::None, Action::Start, Action::Stop};
+  for (auto shown : actions)
+    for (auto down : actions)
+      for (auto up : actions) {
+        TouchControl button;
+        button.display(shown);
+        button.press(down);
+        assert(button.click(up) ==
+               (shown == down && down == up ? shown : Action::None));
+      }
+
   input.press(Action::Start);
   input.display(Action::Start);
   assert(input.click(Action::Start) == Action::None); // Held before ready.
