@@ -35,12 +35,12 @@ jobs:
           python -m pip install --disable-pip-version-check 'idf-component-manager==2.5.2'
           cache=/tmp/live-doit-mz33
           python tools/prepare_doit_mz33.py --cache "$cache"
-          (
-            cd "$cache/firmware"
-            python scripts/test_ui_language.py
-            if [ "$TRANSPORT" = WEBSOCKET ]; then
-              printf '%s\n' CONFIG_OPENAI_LIVE_WEBSOCKET=y CONFIG_LANGUAGE_EN_US=y > sdkconfig.live
-            fi
-            idf.py @firmware/doit/MZ33-JJYX-S3-7014/live.cfg build
-          )
-          python examples/doit_mz33/verify_build.py "$cache/firmware" "$TRANSPORT" "$LANGUAGE"
+          export LIVE_VOICE_PRIVATE_DIR="$cache/private"
+          export LIVE_PEER_DEPS_DIR="$cache/vendor/peer"
+          cd examples/doit_mz33
+          python scripts/test_ui_language.py
+          if [ "$TRANSPORT" = WEBSOCKET ]; then
+            printf '%s\n' CONFIG_OPENAI_LIVE_WEBSOCKET=y CONFIG_LANGUAGE_EN_US=y > sdkconfig.live
+          fi
+          idf.py build
+          python verify_build.py . "$TRANSPORT" "$LANGUAGE"

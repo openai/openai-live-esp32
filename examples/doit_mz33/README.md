@@ -1,24 +1,33 @@
 # DOIT MZ33 Bumblebee speaker
 
 > **Experimental project. Not officially supported by OpenAI.**
-> Build-tested with synthetic credentials. Physical validation is pending.
 
-This example builds the **MZ33-JJYX-S3-7014** speaker application for the
-ESP32-S3 with 16 MB flash, octal PSRAM, a round 360 × 360 JD9855 panel,
-CST816D touch and a 7014 audio front end. It uses the original product UI,
-board drivers, controls, animations and resource image from a
-[pinned DOIT commit](https://github.com/doit-open-org/dahuangfeng-xiaozhi/tree/a8a633860465ba8a91ffaad9b4a031c93c5e6487).
+This directory is the ESP-IDF project for the **DOIT MZ33-JJYX-S3-7014**.
+It targets an ESP32-S3 with 16 MB flash, octal PSRAM, a round 360 × 360
+JD9855 panel, CST816D touch and a 7014 audio front end. Keep the compatible
+factory firmware on the 7014. This project programs the ESP32-S3.
 
-WebRTC uses the Live protocol, ESP-IDF adapter and peer transport in this
-checkout. The product routes microphone and playback through the 7014 and
-sends transcript updates to the home screen. DOIT also supplies an optional
-WebSocket transport. Live mode skips Xiaozhi cloud activation, startup OTA
-checks and remote MCP registration. The 7014 needs compatible factory firmware.
+## Explore the application
+
+| To change | Start here |
+| --- | --- |
+| Boot and session state | [`app_main`](main/main.cc) → [`Application::Start` and `MainEventLoop`](main/application.cc) |
+| WebRTC, microphone and captions | [Live adapter](main/protocols/openai_live.cc), [Opus input](main/protocols/live_mic.h), [shared SDK](../../components/live_esp32/) |
+| WebSocket | [WSS transport](main/protocols/live_websocket.cc), [session and events](main/protocols/live_ws_events.h) |
+| Home screen and controls | [Home view](ui/page/home/vw_home.c), [all 16 LVGL pages](ui/page/), [page manager](ui/page_manager/) |
+| Screen text | [English](main/assets/locales/en-US/language.json), [Chinese](main/assets/locales/zh-CN/language.json) |
+| Keys, power, display and touch | [Board initialization](firmware/doit/MZ33-JJYX-S3-7014/mz33_s3_701.cc), [pin assignments](firmware/doit/MZ33-JJYX-S3-7014/config.h) |
+| Audio and device events | [7014 adapter](components/vb_adapter/), [audio service](main/audio/audio_service.cc) |
+| Expressions and animations | [Product assets](firmware/doit/MZ33-JJYX-S3-7014/assets/SYS/), [image builder](firmware/doit/MZ33-JJYX-S3-7014/tools/build_mmap_assets.py) |
+
+The speaker uses the Live SDK in this checkout for WebRTC. Both transports
+send transcript updates to the home screen. Live mode skips Xiaozhi cloud
+activation, startup OTA checks and remote MCP registration.
 
 ## Prepare and build
 
-Activate ESP-IDF 5.5.6 with ESP32-S3 tools on Linux. Keep an API key on a
-single line in a private file outside the repository. From the SDK root:
+Activate ESP-IDF 5.5.6 with ESP32-S3 tools on Linux. Store your API key on
+one line in a private file outside the repository. From the SDK root run
 
 ```sh
 umask 077
@@ -26,9 +35,17 @@ python -m pip install 'idf-component-manager==2.5.2'
 cache="$HOME/.cache/openai-live-doit-mz33-product"
 python tools/prepare_doit_mz33.py --cache "$cache" \
   --key-file "$HOME/.config/openai-live-esp32/api-key"
-cd "$cache/firmware"
-idf.py @firmware/doit/MZ33-JJYX-S3-7014/live.cfg build
+export LIVE_VOICE_PRIVATE_DIR="$cache/private"
+export LIVE_PEER_DEPS_DIR="$cache/vendor/peer"
+cd examples/doit_mz33
+idf.py build
 ```
+
+Preparation writes the private credential header and fetches the SDK's pinned
+peer dependencies. All product sources and assets are in this checkout.
+ESP-IDF resolves registry components on the first build. In a new shell,
+activate ESP-IDF and repeat the cache variable and exports. Run preparation
+again after changing credentials or updating peer dependencies.
 
 With no saved network, follow the speaker's Wi-Fi setup prompt. To seed an
 empty network list, add `--wifi-file "$HOME/.config/openai-live-esp32/wifi.json"`
@@ -36,24 +53,24 @@ to the preparation command. The file accepts
 `{"ssid":"YOUR_SSID","password":"YOUR_PASSWORD"}`. Saved profiles and
 explicit pairing from the settings page take precedence.
 
-Run the preparation command again after changing credentials or updating the
-checkout. The generated project is in `$cache/firmware`. Keep the SDK checkout
-in place because the project links directly to its components. The product's
-GMF dependencies supply the audio codec. The preparation script leaves the
-SDK's own component manifest unchanged.
+## Configure and debug
 
-Use the same argument file for every IDF command. To change settings, run:
+Run `idf.py menuconfig` in this directory. Under **DOIT MZ33** select
+**Default Language** (Chinese or English), **OpenAI Live Transport** (WebRTC
+or WebSocket) and **OpenAI Base URL**. Only configure a trusted HTTPS endpoint
+because it receives the API key. WebRTC accepts `LIVE_MODEL` and
+`LIVE_RESPONSES_MODEL` during preparation. WebSocket uses
+[its own session configuration](main/protocols/live_ws_events.h).
 
-```sh
-idf.py @firmware/doit/MZ33-JJYX-S3-7014/live.cfg menuconfig
-```
+The build creates `sdkconfig.live`, `build/assets/lang_config.h`,
+`build/xiaozhi.elf` and `build/doit_assets.bin`. Edit source files in this
+directory and run `idf.py build` again. For debugging, set breakpoints in
+`Application::Start` and `OpenAiLive::Poll`. Use `idf.py -p YOUR_PORT monitor`
+for serial output. Treat logs and build artifacts as private.
 
-Under **Xiaozhi Assistant**, select **Default Language** (Chinese or English),
-**OpenAI Live Transport** (WebRTC or WebSocket) and **OpenAI Base URL**.
-Only configure a trusted HTTPS endpoint because it receives the API key.
-Settings persist in `sdkconfig.live`. The WebRTC build accepts `LIVE_MODEL`
-and `LIVE_RESPONSES_MODEL` during preparation. WebSocket uses the vendor's
-session configuration.
+If you used the earlier external project, copy your own `sdkconfig.live`
+from `$cache/firmware/` here before the first build to retain your language
+and transport selections. Review any local source edits there separately.
 
 ## Back up and flash
 
@@ -74,10 +91,10 @@ wc -c "$backup"
 ```
 
 After verifying that the backup succeeded and contains 16,777,216 bytes,
-run this command from `$cache/firmware`:
+run the following from `examples/doit_mz33`.
 
 ```sh
-idf.py @firmware/doit/MZ33-JJYX-S3-7014/live.cfg -p "$port" build flash monitor
+idf.py -p "$port" build flash monitor
 ```
 
 The firmware embeds credentials. Keep the cache, firmware, logs and backups
@@ -105,7 +122,8 @@ power key. Home captions follow the latest user or assistant transcript.
 
 ## Hardware validation checklist
 
-Record the PCB and 7014 revisions, SDK commit and IDF version. Remove keys,
+The product owner reported a successful device test of the earlier full
+application. Repeat the following checks for a new build. Record the PCB and 7014 revisions, SDK commit and IDF version. Remove keys,
 Wi-Fi information, session identifiers and conversation text from reports.
 
 1. Check boot animation, touch orientation, menu navigation and both languages.

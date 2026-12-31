@@ -58,7 +58,7 @@ The example apps initialize `live_esp32_config_t` in
 [`main.cpp`](examples/waveshare_round/main/main.cpp) (round Waveshare),
 [`main.cpp`](examples/m5stack/main/main.cpp) (M5Stack),
 [`main.cpp`](examples/stackchan/main/main.cpp) (StackChan),
-[DOIT’s `openai_live.cc`](https://github.com/doit-open-org/dahuangfeng-xiaozhi/blob/a8a633860465ba8a91ffaad9b4a031c93c5e6487/main/protocols/openai_live.cc) (MZ33),
+[`openai_live.cc`](examples/doit_mz33/main/protocols/openai_live.cc) (MZ33),
 [`main.cpp`](examples/mosaico/main/main.cpp) (Mosaico), or
 [`main.cpp`](examples/sonatino/main/main.cpp) (Sonatino). Set these fields before
 calling `live_esp32_init()`:
@@ -263,12 +263,13 @@ See the [cinema preparation, card loading, and build guide](examples/stackchan_c
 
 ## DOIT MZ33 speaker
 
-The [MZ33 example](examples/doit_mz33/README.md) builds the pinned DOIT
-speaker application with this checkout’s Live SDK. It keeps the home screen,
-animated expressions, captions, music player, timers and on-device settings.
-WebRTC is the default. The vendor also provides a selectable WebSocket client.
-The product image requires its original partition layout and 10 MiB asset
-image. Back up the device before switching firmware. Hardware checks are pending.
+The [MZ33 project](examples/doit_mz33/README.md) includes the complete speaker
+application. Start with [the event loop](examples/doit_mz33/main/application.cc),
+[the LVGL pages](examples/doit_mz33/ui/page/) or
+[the board drivers](examples/doit_mz33/firmware/doit/MZ33-JJYX-S3-7014/).
+Build from `examples/doit_mz33` with ESP-IDF. Choose WebRTC (default) or
+WebSocket and Chinese or English in `menuconfig`. Back up the device before
+switching firmware. The speaker uses a dedicated 10 MiB asset partition.
 
 ## Sonatino example app
 

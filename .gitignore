@@ -34,3 +34,6 @@ api-key
 vendor/
 .cache/
 .venv/
+
+/examples/doit_mz33/sdkconfig.live
+/examples/doit_mz33/sdkconfig.live.old

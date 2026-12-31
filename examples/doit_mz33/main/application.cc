@@ -1,0 +1,1287 @@
+#include "application.h"
+#include "board.h"
+#include "display.h"
+#include "system_info.h"
+#include "audio_codec.h"
+#include "openai_live.h"
+#include <esp_app_desc.h>
+#include "assets/lang_config.h"
+#include "mcp_server.h"
+#include "assets.h"
+#include "settings.h"
+
+#include <cstring>
+#include <esp_log.h>
+#include <cJSON.h>
+#include <driver/gpio.h>
+#include <arpa/inet.h>
+#include <font_awesome.h>
+
+#include "custom_ota.h"
+
+#define TAG "Application"
+
+#ifdef CONFIG_STT_SIMPLIFIED_CHINESE_TO_TRADITIONAL_CHINESE
+#include "stt_simplified_to_traditional.h"
+#endif
+
+static const char* const STATE_STRINGS[] = {
+    "unknown",
+    "starting",
+    "configuring",
+    "idle",
+    "connecting",
+    "listening",
+    "speaking",
+    "upgrading",
+    "activating",
+    "audio_testing",
+    "fatal_error",
+    "invalid_state"
+};
+
+Application::Application() {
+    event_group_ = xEventGroupCreate();
+
+#if CONFIG_USE_DEVICE_AEC && CONFIG_USE_SERVER_AEC
+#error "CONFIG_USE_DEVICE_AEC and CONFIG_USE_SERVER_AEC cannot be enabled at the same time"
+#elif CONFIG_USE_DEVICE_AEC
+    aec_mode_ = kAecOnDeviceSide;
+#elif CONFIG_USE_SERVER_AEC
+    aec_mode_ = kAecOnServerSide;
+#else
+    aec_mode_ = kAecOff;
+#endif
+
+    esp_timer_create_args_t clock_timer_args = {
+        .callback = [](void* arg) {
+            Application* app = (Application*)arg;
+            xEventGroupSetBits(app->event_group_, MAIN_EVENT_CLOCK_TICK);
+        },
+        .arg = this,
+        .dispatch_method = ESP_TIMER_TASK,
+        .name = "clock_timer",
+        .skip_unhandled_events = true
+    };
+    esp_timer_create(&clock_timer_args, &clock_timer_handle_);
+}
+
+Application::~Application() {
+    if (clock_timer_handle_ != nullptr) {
+        esp_timer_stop(clock_timer_handle_);
+        esp_timer_delete(clock_timer_handle_);
+    }
+    vEventGroupDelete(event_group_);
+}
+
+void Application::CheckAssetsVersion() {
+    auto& board = Board::GetInstance();
+    auto display = board.GetDisplay();
+    auto& assets = Assets::GetInstance();
+
+    if (!assets.partition_valid()) {
+        ESP_LOGW(TAG, "Assets partition is disabled for board %s", BOARD_NAME);
+        return;
+    }
+
+    Settings settings("assets", true);
+    // Check if there is a new assets need to be downloaded
+    std::string download_url = settings.GetString("download_url");
+
+    if (!download_url.empty()) {
+        settings.EraseKey("download_url");
+
+        char message[256];
+        snprintf(message, sizeof(message), Lang::Strings::FOUND_NEW_ASSETS, download_url.c_str());
+        Alert(Lang::Strings::LOADING_ASSETS, message, "cloud_arrow_down", Lang::Sounds::OGG_UPGRADE);
+
+        // Wait for the audio service to be idle for 3 seconds
+        vTaskDelay(pdMS_TO_TICKS(3000));
+        SetDeviceState(kDeviceStateUpgrading);
+        board.SetPowerSaveMode(false);
+        display->SetChatMessage("system", Lang::Strings::PLEASE_WAIT);
+
+        bool success = assets.Download(download_url, [display](int progress, size_t speed) -> void {
+            std::thread([display, progress, speed]() {
+                char buffer[32];
+                snprintf(buffer, sizeof(buffer), "%d%% %uKB/s", progress, speed / 1024);
+                display->SetChatMessage("system", buffer);
+            }).detach();
+        });
+
+        board.SetPowerSaveMode(true);
+        vTaskDelay(pdMS_TO_TICKS(1000));
+
+        if (!success) {
+            Alert(Lang::Strings::ERROR, Lang::Strings::DOWNLOAD_ASSETS_FAILED, "circle_xmark", Lang::Sounds::OGG_EXCLAMATION);
+            vTaskDelay(pdMS_TO_TICKS(2000));
+            return;
+        }
+    }
+
+    // Apply assets
+    assets.Apply();
+    display->SetChatMessage("system", "");
+    display->SetEmotion("microchip_ai");
+}
+
+void Application::CheckNewVersion(Ota& ota) {
+    const int MAX_RETRY = 10;
+    int retry_count = 0;
+    int retry_delay = 10; // 初始重试延迟为10秒
+
+#ifdef CONFIG_USE_CUSTOM_OTA
+    CustomOta custom_ota = GetCustomOta();
+    custom_ota.CheckVersion();
+#endif
+
+    auto& board = Board::GetInstance();
+    while (true) {
+        SetDeviceState(kDeviceStateActivating);
+        auto display = board.GetDisplay();
+        display->SetStatus(Lang::Strings::CHECKING_NEW_VERSION);
+
+        if (!ota.CheckVersion()) {
+            retry_count++;
+            if (retry_count >= MAX_RETRY) {
+                ESP_LOGE(TAG, "Too many retries, exit version check");
+                return;
+            }
+
+            char buffer[256];
+            snprintf(buffer, sizeof(buffer), Lang::Strings::CHECK_NEW_VERSION_FAILED, retry_delay, ota.GetCheckVersionUrl().c_str());
+            Alert(Lang::Strings::ERROR, buffer, "cloud_slash", Lang::Sounds::OGG_EXCLAMATION);
+
+            ESP_LOGW(TAG, "Check new version failed, retry in %d seconds (%d/%d)", retry_delay, retry_count, MAX_RETRY);
+            for (int i = 0; i < retry_delay; i++) {
+                vTaskDelay(pdMS_TO_TICKS(1000));
+                if (device_state_ == kDeviceStateIdle) {
+                    break;
+                }
+            }
+            retry_delay *= 2; // 每次重试后延迟时间翻倍
+            continue;
+        }
+        retry_count = 0;
+        retry_delay = 10; // 重置重试延迟时间
+#ifdef CONFIG_USE_CUSTOM_OTA
+        if (ota.HasNewVersion() || (custom_ota.HasNewVersion() && custom_ota.forced())) {
+            Ota *_ota = nullptr;
+            if(ota.HasNewVersion()){
+                _ota = &ota;
+            }else{
+                _ota = &custom_ota;
+            }
+#else
+        if (ota.HasNewVersion()){
+            Ota *_ota = &ota;
+#endif
+            if (UpgradeFirmware(*_ota)) {
+                return; // This line will never be reached after reboot
+            }
+            // If upgrade failed, continue to normal operation (don't break, just fall through)
+        }
+
+        // No new version, mark the current version as valid
+        ota.MarkCurrentVersionValid();
+        if (!ota.HasActivationCode() && !ota.HasActivationChallenge()) {
+            xEventGroupSetBits(event_group_, MAIN_EVENT_CHECK_NEW_VERSION_DONE);
+            // Exit the loop if done checking new version
+            break;
+        }
+
+        display->SetStatus(Lang::Strings::ACTIVATION);
+        // Activation code is shown to the user and waiting for the user to input
+        if (ota.HasActivationCode()) {
+            ShowActivationCode(ota.GetActivationCode(), ota.GetActivationMessage());
+        }
+
+        // This will block the loop until the activation is done or timeout
+        for (int i = 0; i < 10; ++i) {
+            ESP_LOGI(TAG, "Activating... %d/%d", i + 1, 10);
+            esp_err_t err = ota.Activate();
+            if (err == ESP_OK) {
+                xEventGroupSetBits(event_group_, MAIN_EVENT_CHECK_NEW_VERSION_DONE);
+                break;
+            } else if (err == ESP_ERR_TIMEOUT) {
+                vTaskDelay(pdMS_TO_TICKS(3000));
+            } else {
+                vTaskDelay(pdMS_TO_TICKS(10000));
+            }
+            if (device_state_ == kDeviceStateIdle) {
+                break;
+            }
+        }
+    }
+}
+
+#ifdef CONFIG_USE_CUSTOM_OTA
+void Application::CheckNewVersionForCustom() {
+
+    auto& board = Board::GetInstance();
+    auto display = board.GetDisplay();
+
+    CustomOta custom_ota = GetCustomOta();
+    custom_ota.CheckVersion();
+
+    if (custom_ota.HasNewVersion()) {
+        ESP_LOGI(TAG, "has new version");
+        Close();
+        vTaskDelay(pdMS_TO_TICKS(200));
+        Alert(Lang::Strings::OTA_UPGRADE, Lang::Strings::UPGRADING, "happy", Lang::Sounds::OGG_UPGRADE);
+        // Wait for the chat state to be idle
+        do {
+            vTaskDelay(pdMS_TO_TICKS(3000));
+        } while (GetDeviceState() != kDeviceStateIdle);
+
+        // Use main task to do the upgrade, not cancelable
+        SetDeviceState(kDeviceStateUpgrading);
+
+        // display->SetIcon(FONT_AWESOME_DOWNLOAD);
+        std::string message = std::string(Lang::Strings::NEW_VERSION) + custom_ota.GetFirmwareVersion();
+        display->SetChatMessage("system", message.c_str());
+
+        board.SetPowerSaveMode(false);
+        audio_service_.Stop();
+        vTaskDelay(pdMS_TO_TICKS(1000));
+
+        bool upgrade_success = custom_ota.StartUpgrade([display](int progress, size_t speed) {
+            char buffer[64];
+            snprintf(buffer, sizeof(buffer), "%d%% %uKB/s", progress, speed / 1024);
+            display->SetChatMessage("system", buffer);
+        });
+
+        if (!upgrade_success) {
+            // Upgrade failed, restart audio service and continue running
+            ESP_LOGE(TAG, "Firmware upgrade failed, restarting audio service and continuing operation...");
+            audio_service_.Start(); // Restart audio service
+            board.SetPowerSaveMode(true); // Restore power save mode
+            Alert(Lang::Strings::ERROR, Lang::Strings::UPGRADE_FAILED, "sad", Lang::Sounds::OGG_EXCLAMATION);
+            vTaskDelay(pdMS_TO_TICKS(3000));
+            // Continue to normal operation (don't break, just fall through)
+        } else {
+            // Upgrade success, reboot immediately
+            ESP_LOGI(TAG, "Firmware upgrade successful, rebooting...");
+            display->SetChatMessage("system", Lang::Strings::UPGRADE_SUCCESS);
+            vTaskDelay(pdMS_TO_TICKS(1000)); // Brief pause to show message
+            Reboot();
+            return; // This line will never be reached after reboot
+        }
+    }else{
+        ESP_LOGI(TAG, "not new version");
+        Close();
+        vTaskDelay(pdMS_TO_TICKS(200));
+        std::string hint = Lang::Strings::VERSION;
+        hint += ": ";
+        hint += custom_ota.GetCurrentVersion();
+        hint += "\n";
+        hint += Lang::Strings::NEW_VERSION;
+        hint += ": ";
+        hint += custom_ota.GetFirmwareVersion();
+        hint += "\n";
+        // std::string_view sound;
+        Alert(Lang::Strings::OTA_UPGRADE, hint.c_str(), "happy", Lang::Sounds::OGG_SUCCESS);
+    }
+}
+
+void Application::StartCheckNewVersionForCustom() {
+    if(custom_ota_task_is_start){
+        ESP_LOGI(TAG, "NewVersionForCustom is start");
+        return;
+    }
+
+    custom_ota_task_is_start = true;
+
+    xTaskCreate([](void* arg) {
+        Application* app = (Application*)arg;
+        app->CheckNewVersionForCustom();
+        app->custom_ota_task_is_start = false;
+        vTaskDelete(NULL);
+#ifdef CONFIG_IDF_TARGET_ESP32C2
+    }, "custom_ota", 4096, this, 2, nullptr);
+#else
+    }, "custom_ota", 4096 * 2, this, 2, nullptr);
+#endif
+}
+#endif
+
+void Application::ShowActivationCode(const std::string& code, const std::string& message) {
+    struct digit_sound {
+        char digit;
+        const std::string_view& sound;
+    };
+    static const std::array<digit_sound, 10> digit_sounds{{
+        digit_sound{'0', Lang::Sounds::OGG_0},
+        digit_sound{'1', Lang::Sounds::OGG_1},
+        digit_sound{'2', Lang::Sounds::OGG_2},
+        digit_sound{'3', Lang::Sounds::OGG_3},
+        digit_sound{'4', Lang::Sounds::OGG_4},
+        digit_sound{'5', Lang::Sounds::OGG_5},
+        digit_sound{'6', Lang::Sounds::OGG_6},
+        digit_sound{'7', Lang::Sounds::OGG_7},
+        digit_sound{'8', Lang::Sounds::OGG_8},
+        digit_sound{'9', Lang::Sounds::OGG_9}
+    }};
+
+    // This sentence uses 9KB of SRAM, so we need to wait for it to finish
+    Alert(Lang::Strings::ACTIVATION, message.c_str(), "link", Lang::Sounds::OGG_ACTIVATION);
+
+    for (const auto& digit : code) {
+        auto it = std::find_if(digit_sounds.begin(), digit_sounds.end(),
+            [digit](const digit_sound& ds) { return ds.digit == digit; });
+        if (it != digit_sounds.end()) {
+            audio_service_.PlaySound(it->sound);
+        }
+    }
+}
+
+void Application::Alert(const char* status, const char* message, const char* emotion, const std::string_view& sound) {
+    ESP_LOGW(TAG, "Alert [%s] %s: %s", emotion, status, message);
+    auto display = Board::GetInstance().GetDisplay();
+    display->SetStatus(status);
+    display->SetEmotion(emotion);
+    display->SetChatMessage("system", message);
+    if (!sound.empty()) {
+        audio_service_.PlaySound(sound);
+    }
+}
+
+void Application::DismissAlert() {
+    if (device_state_ == kDeviceStateIdle) {
+        auto display = Board::GetInstance().GetDisplay();
+        display->SetStatus(Lang::Strings::STANDBY);
+        display->SetEmotion("neutral");
+        display->SetChatMessage("system", "");
+    }
+}
+
+void Application::ToggleChatState() {
+    if (device_state_ == kDeviceStateActivating) {
+        SetDeviceState(kDeviceStateIdle);
+        return;
+    }
+#ifdef CONFIG_USE_AUDIO_TEST
+    else if (device_state_ == kDeviceStateWifiConfiguring) {
+        audio_service_.EnableAudioTesting(true);
+        SetDeviceState(kDeviceStateAudioTesting);
+        return;
+    } else if (device_state_ == kDeviceStateAudioTesting) {
+        audio_service_.EnableAudioTesting(false);
+        SetDeviceState(kDeviceStateWifiConfiguring);
+        return;
+    }
+#endif
+
+    if (!protocol_) {
+        ESP_LOGE(TAG, "Protocol not initialized");
+        return;
+    }
+
+    if (device_state_ == kDeviceStateIdle) {
+        Schedule([this]() {
+            if (!protocol_->IsAudioChannelOpened()) {
+                SetDeviceState(kDeviceStateConnecting);
+                if (!protocol_->OpenAudioChannel()) {
+                    return;
+                }
+            }
+
+            SetListeningMode(aec_mode_ == kAecOff ? kListeningModeAutoStop : kListeningModeRealtime);
+        });
+    } else if (device_state_ == kDeviceStateSpeaking) {
+        Schedule([this]() {
+            AbortSpeaking(kAbortReasonNone);
+        });
+    } else if (device_state_ == kDeviceStateListening) {
+        Schedule([this]() {
+            protocol_->CloseAudioChannel();
+        });
+    }
+}
+
+void Application::StartListening() {
+    if (device_state_ == kDeviceStateActivating) {
+        SetDeviceState(kDeviceStateIdle);
+        return;
+    } else if (device_state_ == kDeviceStateWifiConfiguring) {
+        audio_service_.EnableAudioTesting(true);
+        SetDeviceState(kDeviceStateAudioTesting);
+        return;
+    }
+
+    if (!protocol_) {
+        ESP_LOGE(TAG, "Protocol not initialized");
+        return;
+    }
+
+    if (device_state_ == kDeviceStateIdle) {
+        Schedule([this]() {
+            if (!protocol_->IsAudioChannelOpened()) {
+                SetDeviceState(kDeviceStateConnecting);
+                if (!protocol_->OpenAudioChannel()) {
+                    return;
+                }
+            }
+
+            SetListeningMode(kListeningModeManualStop);
+        });
+    } else if (device_state_ == kDeviceStateSpeaking) {
+        Schedule([this]() {
+            AbortSpeaking(kAbortReasonNone);
+            SetListeningMode(kListeningModeManualStop);
+        });
+    }
+}
+
+void Application::StopListening() {
+    if (device_state_ == kDeviceStateAudioTesting) {
+        audio_service_.EnableAudioTesting(false);
+        SetDeviceState(kDeviceStateWifiConfiguring);
+        return;
+    }
+
+    const std::array<int, 3> valid_states = {
+        kDeviceStateListening,
+        kDeviceStateSpeaking,
+        kDeviceStateIdle,
+    };
+    // If not valid, do nothing
+    if (std::find(valid_states.begin(), valid_states.end(), device_state_) == valid_states.end()) {
+        return;
+    }
+
+    Schedule([this]() {
+        if (device_state_ == kDeviceStateListening) {
+            protocol_->SendStopListening();
+            SetDeviceState(kDeviceStateIdle);
+        }
+    });
+}
+
+void Application::Start() {
+    auto& board = Board::GetInstance();
+    SetDeviceState(kDeviceStateStarting);
+
+    /* Setup the display */
+    auto display = board.GetDisplay();
+
+    // Print board name/version info
+    display->SetChatMessage("system", SystemInfo::GetUserAgent().c_str());
+
+    /* Setup the audio service */
+    auto codec = board.GetAudioCodec();
+    audio_service_.Initialize(codec);
+    audio_service_.Start();
+
+    AudioServiceCallbacks callbacks;
+    callbacks.on_send_queue_available = [this]() {
+        xEventGroupSetBits(event_group_, MAIN_EVENT_SEND_AUDIO);
+    };
+    callbacks.on_wake_word_detected = [this](const std::string& wake_word) {
+        xEventGroupSetBits(event_group_, MAIN_EVENT_WAKE_WORD_DETECTED);
+    };
+    callbacks.on_vad_change = [this](bool speaking) {
+        xEventGroupSetBits(event_group_, MAIN_EVENT_VAD_CHANGE);
+    };
+    audio_service_.SetCallbacks(callbacks);
+
+    // Start the main event loop task with priority 3
+    xTaskCreate([](void* arg) {
+        ((Application*)arg)->MainEventLoop();
+        vTaskDelete(NULL);
+    }, "main_event_loop", 2048 * 4, this, 3, &main_event_loop_task_handle_);
+
+    /* Start the clock timer to update the status bar */
+    esp_timer_start_periodic(clock_timer_handle_, 1000000);
+
+    // 用户关闭AI时: 不联网、不做OTA检查、不初始化协议(protocol_保持null), 直接进idle。
+    // 后续唤醒词/按键唤醒因 protocol_ 为空被各入口的 if(!protocol_) 守卫自动忽略, 实现"纯离线"。
+    if (!board.IsAiEnabled()) {
+        ESP_LOGW(TAG, "AI disabled by user, skip network/OTA/protocol, enter idle directly");
+        display->UpdateStatusBar(true);
+        SetDeviceState(kDeviceStateIdle);
+        return;
+    }
+
+    /* Wait for the network to be ready */
+    board.StartNetwork();
+
+    // 联网失败卡片里用户可能选择"关闭AI": StartNetwork 返回后复检一次, 命中则按离线idle收尾。
+    if (!board.IsAiEnabled()) {
+        ESP_LOGW(TAG, "AI disabled during network start, enter idle directly");
+        display->UpdateStatusBar(true);
+        SetDeviceState(kDeviceStateIdle);
+        return;
+    }
+
+    // Update the status bar immediately to show the network state
+    display->UpdateStatusBar(true);
+
+    // Check for new assets version
+    CheckAssetsVersion();
+
+    Ota ota;
+    // Live 直接向 OpenAI 申请会话，无需等待小智的激活和协议下发。
+    ota.MarkCurrentVersionValid();
+    display->SetStatus(Lang::Strings::LOADING_PROTOCOL);
+    protocol_ = std::make_unique<OpenAiLive>();
+    protocol_->OnConnected([this]() {
+        DismissAlert();
+    });
+
+    protocol_->OnNetworkError([this](const std::string& message) {
+        last_error_message_ = message;
+        xEventGroupSetBits(event_group_, MAIN_EVENT_ERROR);
+    });
+#ifndef CONFIG_OPENAI_LIVE
+    protocol_->OnIncomingAudio([this](std::unique_ptr<AudioStreamPacket> packet) {
+        if (device_state_ == kDeviceStateSpeaking && !aborted_) {
+            audio_service_.PushPacketToDecodeQueue(std::move(packet));
+        }
+    });
+#endif
+    protocol_->OnAudioChannelOpened([this, codec, &board]() {
+        board.SetPowerSaveMode(false);
+        if (protocol_->server_sample_rate() != codec->output_sample_rate()) {
+            ESP_LOGW(TAG, "Server sample rate %d does not match device output sample rate %d, resampling may cause distortion",
+                protocol_->server_sample_rate(), codec->output_sample_rate());
+        }
+    });
+    protocol_->OnAudioChannelClosed([this, &board]() {
+        board.SetPowerSaveMode(true);
+        Schedule([this]() {
+            auto display = Board::GetInstance().GetDisplay();
+            display->SetChatMessage("system", "");
+            SetDeviceState(kDeviceStateIdle);
+        });
+    });
+#ifndef CONFIG_OPENAI_LIVE
+    protocol_->OnIncomingJson([this, display](const cJSON* root) {
+        // Parse JSON data
+        auto type = cJSON_GetObjectItem(root, "type");
+        if (strcmp(type->valuestring, "tts") == 0) {
+            auto state = cJSON_GetObjectItem(root, "state");
+            if (strcmp(state->valuestring, "start") == 0) {
+                Schedule([this]() {
+                    aborted_ = false;
+                    if (device_state_ == kDeviceStateIdle || device_state_ == kDeviceStateListening) {
+                        SetDeviceState(kDeviceStateSpeaking);
+#if (defined(CONFIG_SPEAKING_FIRST_MUTE_TIME) && CONFIG_SPEAKING_FIRST_MUTE_TIME > 0)
+                        audio_service_.PushMuteAudio(CONFIG_SPEAKING_FIRST_MUTE_TIME);
+#endif
+                    }
+                });
+            } else if (strcmp(state->valuestring, "stop") == 0) {
+                Schedule([this]() {
+                    if (device_state_ == kDeviceStateSpeaking) {
+                        if (listening_mode_ == kListeningModeManualStop) {
+                            SetDeviceState(kDeviceStateIdle);
+                        } else {
+                            if (aborted_) {
+                                SetDeviceState(kDeviceStateListening);
+                            } else {
+                                Schedule([this]() {
+                                    bool wait = false;
+                                    if(!aborted_){
+                                        wait = true;
+                                        audio_service_.WaitForPlayCompletion(1000);
+                                    }
+                                    if(device_state_ == kDeviceStateSpeaking && (!wait || (wait && !aborted_))){
+                                        SetDeviceState(kDeviceStateListening);
+                                    }
+                                });
+                            }
+                        }
+                    }
+                });
+            } else if (strcmp(state->valuestring, "sentence_start") == 0) {
+                auto text = cJSON_GetObjectItem(root, "text");
+                if (cJSON_IsString(text)) {
+                    ESP_LOGI(TAG, "<< %s", text->valuestring);
+                    Schedule([this, display, message = std::string(text->valuestring)]() {
+                        display->SetChatMessage("assistant", message.c_str());
+                    });
+                }
+            }
+        } else if (strcmp(type->valuestring, "stt") == 0) {
+            auto text = cJSON_GetObjectItem(root, "text");
+            if (cJSON_IsString(text)) {
+                ESP_LOGI(TAG, ">> %s", text->valuestring);
+                Schedule([this, display, message = std::string(text->valuestring)]() {
+#ifdef CONFIG_STT_SIMPLIFIED_CHINESE_TO_TRADITIONAL_CHINESE
+                    std::string temp = message;
+                    if(SttSimplifiedToTraditional::GetInstance()->Translate(temp,temp)){
+                        display->SetChatMessage("user", temp.c_str());
+                    }else{
+                        display->SetChatMessage("user", message.c_str());
+                    }
+#else
+                    display->SetChatMessage("user", message.c_str());
+#endif
+                });
+            }
+        } else if (strcmp(type->valuestring, "llm") == 0) {
+            auto emotion = cJSON_GetObjectItem(root, "emotion");
+            if (cJSON_IsString(emotion)) {
+                Schedule([this, display, emotion_str = std::string(emotion->valuestring)]() {
+                    display->SetEmotion(emotion_str.c_str());
+                });
+            }
+        } else if (strcmp(type->valuestring, "mcp") == 0) {
+            auto payload = cJSON_GetObjectItem(root, "payload");
+            if (cJSON_IsObject(payload)) {
+                McpServer::GetInstance().ParseMessage(payload);
+            }
+        } else if (strcmp(type->valuestring, "system") == 0) {
+            auto command = cJSON_GetObjectItem(root, "command");
+            if (cJSON_IsString(command)) {
+                ESP_LOGI(TAG, "System command: %s", command->valuestring);
+                if (strcmp(command->valuestring, "reboot") == 0) {
+                    // Do a reboot if user requests a OTA update
+                    Schedule([this]() {
+                        Reboot();
+                    });
+                } else {
+                    ESP_LOGW(TAG, "Unknown system command: %s", command->valuestring);
+                }
+            }
+        } else if (strcmp(type->valuestring, "alert") == 0) {
+            auto status = cJSON_GetObjectItem(root, "status");
+            auto message = cJSON_GetObjectItem(root, "message");
+            auto emotion = cJSON_GetObjectItem(root, "emotion");
+            if (cJSON_IsString(status) && cJSON_IsString(message) && cJSON_IsString(emotion)) {
+                Alert(status->valuestring, message->valuestring, emotion->valuestring, Lang::Sounds::OGG_VIBRATION);
+            } else {
+                ESP_LOGW(TAG, "Alert command requires status, message and emotion");
+            }
+#if CONFIG_RECEIVE_CUSTOM_MESSAGE
+        } else if (strcmp(type->valuestring, "custom") == 0) {
+            auto payload = cJSON_GetObjectItem(root, "payload");
+            ESP_LOGI(TAG, "Received custom message: %s", cJSON_PrintUnformatted(root));
+            if (cJSON_IsObject(payload)) {
+                Schedule([this, display, payload_str = std::string(cJSON_PrintUnformatted(payload))]() {
+                    display->SetChatMessage("system", payload_str.c_str());
+                });
+            } else {
+                ESP_LOGW(TAG, "Invalid custom message format: missing payload");
+            }
+#endif
+        } else {
+            ESP_LOGW(TAG, "Unknown message type: %s", type->valuestring);
+        }
+    });
+#endif
+    bool protocol_started = protocol_->Start();
+
+    SystemInfo::PrintHeapStats();
+    SetDeviceState(kDeviceStateIdle);
+
+    has_server_time_ = ota.HasServerTime();
+    if (protocol_started) {
+#ifdef CONFIG_OPENAI_LIVE
+        std::string message = std::string(Lang::Strings::VERSION) + esp_app_get_description()->version;
+#else
+        std::string message = std::string(Lang::Strings::VERSION) + ota.GetCurrentVersion();
+#endif
+        display->ShowNotification(message.c_str());
+        display->SetChatMessage("system", "");
+        // Play the success sound to indicate the device is ready
+        audio_service_.PlaySound(Lang::Sounds::OGG_SUCCESS);
+    }
+
+#ifdef CONFIG_START_CHAT_ON_POWER_ON
+    Schedule([this](){
+        vTaskDelay(pdMS_TO_TICKS(2000));
+        WakeWordInvoke("你好");
+    });
+#endif
+
+    // Print heap stats
+    SystemInfo::PrintHeapStats();
+}
+
+void Application::Close() {
+    if (device_state_ == kDeviceStateActivating) {
+        SetDeviceState(kDeviceStateIdle);
+        return;
+    }
+
+    if (!protocol_) {
+        ESP_LOGE(TAG, "Protocol not initialized");
+        return;
+    }
+
+    Schedule([this]() {
+        protocol_->CloseAudioChannel();
+    });
+}
+
+void Application::OnClockTimer() {
+    clock_ticks_++;
+
+    auto display = Board::GetInstance().GetDisplay();
+    display->UpdateStatusBar();
+
+    // Print the debug info every 10 seconds
+    if (clock_ticks_ % 10 == 0) {
+        // SystemInfo::PrintTaskCpuUsage(pdMS_TO_TICKS(1000));
+        // SystemInfo::PrintTaskList();
+        SystemInfo::PrintHeapStats();
+    }
+}
+
+// Add a async task to MainLoop
+void Application::Schedule(std::function<void()> callback) {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        main_tasks_.push_back(std::move(callback));
+    }
+    xEventGroupSetBits(event_group_, MAIN_EVENT_SCHEDULE);
+}
+
+// The Main Event Loop controls the chat state and websocket connection
+// If other tasks need to access the websocket or chat state,
+// they should use Schedule to call this function
+void Application::MainEventLoop() {
+#ifdef CONFIG_OPENAI_LIVE
+    constexpr TickType_t kLivePollInterval = pdMS_TO_TICKS(100);  // 秒级刷新会错过快速交替的字幕。
+    TickType_t last_poll = 0;
+#endif
+    while (true) {
+        auto bits = xEventGroupWaitBits(event_group_, MAIN_EVENT_SCHEDULE |
+            MAIN_EVENT_SEND_AUDIO |
+            MAIN_EVENT_WAKE_WORD_DETECTED |
+            MAIN_EVENT_VAD_CHANGE |
+            MAIN_EVENT_CLOCK_TICK |
+            MAIN_EVENT_ERROR, pdTRUE, pdFALSE, portMAX_DELAY);
+
+        if (bits & MAIN_EVENT_ERROR) {
+            SetDeviceState(kDeviceStateIdle);
+            Alert(Lang::Strings::ERROR, last_error_message_.c_str(), "circle_xmark", Lang::Sounds::OGG_EXCLAMATION);
+        }
+
+        if (bits & MAIN_EVENT_SEND_AUDIO) {
+            while (auto packet = audio_service_.PopPacketFromSendQueue()) {
+                if (protocol_ && !protocol_->SendAudio(std::move(packet))) {
+                    break;
+                }
+            }
+        }
+
+        if (bits & MAIN_EVENT_WAKE_WORD_DETECTED) {
+            OnWakeWordDetected();
+        }
+
+        if (bits & MAIN_EVENT_VAD_CHANGE) {
+            if (device_state_ == kDeviceStateListening) {
+                auto led = Board::GetInstance().GetLed();
+                led->OnStateChanged();
+            }
+        }
+
+        if (bits & MAIN_EVENT_SCHEDULE) {
+            std::unique_lock<std::mutex> lock(mutex_);
+            auto tasks = std::move(main_tasks_);
+            lock.unlock();
+            for (auto& task : tasks) {
+                task();
+            }
+        }
+
+#ifdef CONFIG_OPENAI_LIVE
+        // 持续采集时音频事件会唤醒主循环，静音时仍有每秒的时钟事件。
+        const auto now = xTaskGetTickCount();
+        if (device_state_ == kDeviceStateListening && protocol_ && now - last_poll >= kLivePollInterval) {
+            last_poll = now;
+            static_cast<OpenAiLive*>(protocol_.get())->Poll();
+        }
+#endif
+        if (bits & MAIN_EVENT_CLOCK_TICK) {
+            clock_ticks_++;
+            auto display = Board::GetInstance().GetDisplay();
+            display->UpdateStatusBar();
+
+            // Print the debug info every 10 seconds
+            if (clock_ticks_ % 10 == 0) {
+                // SystemInfo::PrintTaskCpuUsage(pdMS_TO_TICKS(1000));
+                // SystemInfo::PrintTaskList();
+                SystemInfo::PrintHeapStats();
+            }
+        }
+    }
+}
+
+void Application::OnWakeWordDetected() {
+    if (!protocol_) {
+        return;
+    }
+
+    if (device_state_ == kDeviceStateIdle) {
+        audio_service_.EncodeWakeWord();
+
+        if (!protocol_->IsAudioChannelOpened()) {
+            SetDeviceState(kDeviceStateConnecting);
+            if (!protocol_->OpenAudioChannel()) {
+                audio_service_.EnableWakeWordDetection(true);
+                return;
+            }
+        }
+
+        auto wake_word = audio_service_.GetLastWakeWord();
+        ESP_LOGI(TAG, "Wake word detected: %s", wake_word.c_str());
+#if CONFIG_SEND_WAKE_WORD_DATA
+        // Encode and send the wake word data to the server
+        while (auto packet = audio_service_.PopWakeWordPacket()) {
+            protocol_->SendAudio(std::move(packet));
+        }
+        // Set the chat state to wake word detected
+        protocol_->SendWakeWordDetected(wake_word);
+        SetListeningMode(aec_mode_ == kAecOff ? kListeningModeAutoStop : kListeningModeRealtime);
+#else
+        SetListeningMode(aec_mode_ == kAecOff ? kListeningModeAutoStop : kListeningModeRealtime);
+        // Play the pop up sound to indicate the wake word is detected
+        audio_service_.PlaySound(Lang::Sounds::OGG_POPUP);
+#endif
+    } else if (device_state_ == kDeviceStateSpeaking) {
+        AbortSpeaking(kAbortReasonWakeWordDetected);
+    } else if (device_state_ == kDeviceStateActivating) {
+        SetDeviceState(kDeviceStateIdle);
+    }
+}
+
+void Application::AbortSpeaking(AbortReason reason) {
+    ESP_LOGI(TAG, "Abort speaking");
+    if (aborted_) {
+        SetDeviceState(kDeviceStateListening);
+    } else {
+        aborted_ = true;
+        protocol_->SendAbortSpeaking(reason);
+    }
+}
+
+void Application::SetListeningMode(ListeningMode mode) {
+    listening_mode_ = mode;
+    SetDeviceState(kDeviceStateListening);
+}
+
+void Application::SetDeviceState(DeviceState state) {
+    if (device_state_ == state) {
+        return;
+    }
+
+    clock_ticks_ = 0;
+    auto previous_state = device_state_;
+    device_state_ = state;
+    ESP_LOGI(TAG, "STATE: %s", STATE_STRINGS[device_state_]);
+
+    // Send the state change event
+    DeviceStateEventManager::GetInstance().PostStateChangeEvent(previous_state, state);
+
+    auto& board = Board::GetInstance();
+    auto display = board.GetDisplay();
+    auto led = board.GetLed();
+    led->OnStateChanged();
+    board.OnStateChanged();
+    switch (state) {
+        case kDeviceStateUnknown:
+        case kDeviceStateIdle:
+            display->SetStatus(Lang::Strings::STANDBY);
+            display->SetEmotion("neutral");
+            audio_service_.EnableVoiceProcessing(false);
+            audio_service_.EnableWakeWordDetection(true);
+            break;
+        case kDeviceStateConnecting:
+            display->SetStatus(Lang::Strings::CONNECTING);
+            display->SetEmotion("neutral");
+            display->SetChatMessage("system", "");
+            break;
+        case kDeviceStateListening:
+            display->SetStatus(Lang::Strings::LISTENING);
+            display->SetEmotion("neutral");
+
+            // Make sure the audio processor is running
+            if (!audio_service_.IsAudioProcessorRunning()) {
+                // Send the start listening command
+                protocol_->SendStartListening(listening_mode_);
+                audio_service_.EnableVoiceProcessing(true);
+                audio_service_.EnableWakeWordDetection(false);
+            }
+            break;
+        case kDeviceStateSpeaking:
+            display->SetStatus(Lang::Strings::SPEAKING);
+
+            if (listening_mode_ != kListeningModeRealtime) {
+                audio_service_.EnableVoiceProcessing(false);
+                // Only AFE wake word can be detected in speaking mode
+                audio_service_.EnableWakeWordDetection(audio_service_.IsAfeWakeWord());
+            }
+            audio_service_.ResetDecoder();
+            break;
+        default:
+            // Do nothing
+            break;
+    }
+}
+
+void Application::Reboot() {
+    ESP_LOGI(TAG, "Rebooting...");
+    // Disconnect the audio channel
+    if (protocol_ && protocol_->IsAudioChannelOpened()) {
+        protocol_->CloseAudioChannel();
+    }
+    protocol_.reset();
+    audio_service_.Stop();
+
+    vTaskDelay(pdMS_TO_TICKS(1000));
+    esp_restart();
+}
+
+bool Application::UpgradeFirmware(Ota& ota, const std::string& url) {
+    auto& board = Board::GetInstance();
+    auto display = board.GetDisplay();
+
+    // Use provided URL or get from OTA object
+    std::string upgrade_url = url.empty() ? ota.GetFirmwareUrl() : url;
+    std::string version_info = url.empty() ? ota.GetFirmwareVersion() : "(Manual upgrade)";
+
+    // Close audio channel if it's open
+    if (protocol_ && protocol_->IsAudioChannelOpened()) {
+        ESP_LOGI(TAG, "Closing audio channel before firmware upgrade");
+        protocol_->CloseAudioChannel();
+    }
+    ESP_LOGI(TAG, "Starting firmware upgrade from URL: %s", upgrade_url.c_str());
+
+    Alert(Lang::Strings::OTA_UPGRADE, Lang::Strings::UPGRADING, "download", Lang::Sounds::OGG_UPGRADE);
+    vTaskDelay(pdMS_TO_TICKS(3000));
+
+    SetDeviceState(kDeviceStateUpgrading);
+
+    std::string message = std::string(Lang::Strings::NEW_VERSION) + version_info;
+    display->SetChatMessage("system", message.c_str());
+
+    board.SetPowerSaveMode(false);
+    audio_service_.Stop();
+    vTaskDelay(pdMS_TO_TICKS(1000));
+
+    bool upgrade_success = ota.StartUpgradeFromUrl(upgrade_url, [display](int progress, size_t speed) {
+        std::thread([display, progress, speed]() {
+            char buffer[32];
+            snprintf(buffer, sizeof(buffer), "%d%% %uKB/s", progress, speed / 1024);
+            display->SetChatMessage("system", buffer);
+        }).detach();
+    });
+
+    if (!upgrade_success) {
+        // Upgrade failed, restart audio service and continue running
+        ESP_LOGE(TAG, "Firmware upgrade failed, restarting audio service and continuing operation...");
+        audio_service_.Start(); // Restart audio service
+        board.SetPowerSaveMode(true); // Restore power save mode
+        Alert(Lang::Strings::ERROR, Lang::Strings::UPGRADE_FAILED, "circle_xmark", Lang::Sounds::OGG_EXCLAMATION);
+        vTaskDelay(pdMS_TO_TICKS(3000));
+        return false;
+    } else {
+        // Upgrade success, reboot immediately
+        ESP_LOGI(TAG, "Firmware upgrade successful, rebooting...");
+        display->SetChatMessage("system", Lang::Strings::UPGRADE_SUCCESS);
+        vTaskDelay(pdMS_TO_TICKS(1000)); // Brief pause to show message
+        Reboot();
+        return true;
+    }
+}
+
+void Application::PlayHere(void) {
+    Schedule([this]() {
+        audio_service_.PlaySound(Lang::Sounds::OGG_POPUP);
+    });
+}
+
+void Application::StartListeningAndPlayHere(void) {
+    if (device_state_ == kDeviceStateIdle) {
+        ToggleChatState();
+        PlayHere();
+    } else if (device_state_ == kDeviceStateSpeaking) {
+        aborted_ = true;
+        PlayHere();
+        Schedule([this]() {
+            AbortSpeaking(kAbortReasonNone);
+        });
+    } else if (device_state_ == kDeviceStateListening) {
+        PlayHere();
+    }
+}
+
+void Application::WakeWordInvoke(const std::string& wake_word) {
+#ifdef CONFIG_OPENAI_LIVE
+    // 复用按键的会话入口，跳过小智协议的 UDP 初始化包。
+    if (device_state_ == kDeviceStateIdle) ToggleChatState();
+    return;
+#endif
+    // if (device_state_ == kDeviceStateIdle) {
+    //     ToggleChatState();
+    //     Schedule([this, wake_word]() {
+    //         if (protocol_) {
+    //             auto packet = audio_service_.GetMutePacket();
+    //             protocol_->SendAudio(std::move(packet));
+
+    //             protocol_->SendWakeWordDetected(wake_word);
+    //         }
+    //     });
+    // } else if (device_state_ == kDeviceStateSpeaking) {
+    //     Schedule([this]() {
+    //         AbortSpeaking(kAbortReasonNone);
+    //     });
+    // } else if (device_state_ == kDeviceStateListening) {
+    //     Schedule([this]() {
+    //         if (protocol_) {
+    //             protocol_->CloseAudioChannel();
+    //         }
+    //     });
+    // }
+
+    // 使用OnWakeWordDetected()的逻辑
+    if (!protocol_) {
+        return;
+    }
+
+    if (device_state_ == kDeviceStateIdle) {
+        if (!protocol_->IsAudioChannelOpened()) {
+            SetDeviceState(kDeviceStateConnecting);
+            if (!protocol_->OpenAudioChannel()) {
+                return;
+            }
+        }
+        // 防止服务器还没拿到设备的UDP fd导致没有声音回复
+        auto packet = audio_service_.GetMutePacket();
+        protocol_->SendAudio(std::move(packet));
+        // 发送唤醒词
+        ESP_LOGI(TAG, "Wake word detected: %s", wake_word.c_str());
+        protocol_->SendWakeWordDetected(wake_word);
+        SetListeningMode(aec_mode_ == kAecOff ? kListeningModeAutoStop : kListeningModeRealtime);
+        // audio_service_.PlaySound(Lang::Sounds::OGG_POPUP);
+    } else if (device_state_ == kDeviceStateSpeaking) {
+        AbortSpeaking(kAbortReasonWakeWordDetected);
+    } else if (device_state_ == kDeviceStateActivating) {
+        SetDeviceState(kDeviceStateIdle);
+    }
+}
+
+bool Application::CanEnterSleepMode() {
+
+#ifdef CONFIG_SLEEP_MODE_IGNORE_WIFI_STATUS
+    // Do not enter sleep mode if the device is in starting or wifi configuring state
+    if (device_state_ == kDeviceStateStarting || device_state_ == kDeviceStateWifiConfiguring) {
+        return true;
+    }
+#endif
+
+    if (device_state_ != kDeviceStateIdle) {
+        return false;
+    }
+
+    if (protocol_ && protocol_->IsAudioChannelOpened()) {
+        return false;
+    }
+
+    if (!audio_service_.IsIdle()) {
+        return false;
+    }
+
+    // Now it is safe to enter sleep mode
+    return true;
+}
+
+void Application::SendMcpMessage(const std::string& payload) {
+    if (protocol_ == nullptr) {
+        return;
+    }
+
+    // Make sure you are using main thread to send MCP message
+    if (xTaskGetCurrentTaskHandle() == main_event_loop_task_handle_) {
+        protocol_->SendMcpMessage(payload);
+    } else {
+        Schedule([this, payload = std::move(payload)]() {
+            protocol_->SendMcpMessage(payload);
+        });
+    }
+}
+
+void Application::SetAecMode(AecMode mode, bool notification) {
+    aec_mode_ = mode;
+    Schedule([this, notification]() {
+        auto& board = Board::GetInstance();
+        auto display = board.GetDisplay();
+        switch (aec_mode_) {
+        case kAecOff:
+            audio_service_.EnableDeviceAec(false);
+            if (notification) {
+                display->ShowNotification(Lang::Strings::RTC_MODE_OFF);
+            }
+            break;
+        case kAecOnServerSide:
+            audio_service_.EnableDeviceAec(false);
+            if (notification) {
+                display->ShowNotification(Lang::Strings::RTC_MODE_ON);
+            }
+            break;
+        case kAecOnDeviceSide:
+            audio_service_.EnableDeviceAec(true);
+            if (notification) {
+                display->ShowNotification(Lang::Strings::RTC_MODE_ON);
+            }
+            break;
+        }
+
+        // If the AEC mode is changed, close the audio channel
+        if (protocol_ && protocol_->IsAudioChannelOpened()) {
+            protocol_->CloseAudioChannel();
+        }
+    });
+}
+
+void Application::PlaySound(const std::string_view& ogg) {
+    audio_service_.PlaySound(ogg);
+}
+
+void Application::DeInitAudioService() {
+    audio_service_.DeInitialize();
+}
+
+void Application::InitAudioService() {
+    audio_service_.DeInitialize();
+}
+
+bool Application::AudioServiceIsInit() {
+    return audio_service_.IsInitialize();
+}
+
+
+#if defined(CONFIG_VB6824_OTA_SUPPORT) && CONFIG_VB6824_OTA_SUPPORT == 1
+void Application::ShowOtaInfo(const std::string& code,const std::string& ip) {
+    Schedule([this]() {
+        if(device_state_ != kDeviceStateActivating && device_state_ != kDeviceStateIdle && protocol_ != nullptr) {
+            protocol_->CloseAudioChannel();
+        }
+    });
+    vTaskDelay(pdMS_TO_TICKS(600));
+    if (device_state_ != kDeviceStateIdle) {
+        ESP_LOGW(TAG, "ShowOtaInfo, device_state_:%s != kDeviceStateIdle", STATE_STRINGS[device_state_]);
+        Schedule([this, code, ip](){
+            this->ShowOtaInfo(code, ip);
+        });
+        return;
+    }
+    if(protocol_ != nullptr) {
+        Schedule([this]() {
+            protocol_.reset();
+            protocol_ = nullptr;
+
+        });
+        vTaskDelay(pdMS_TO_TICKS(100));
+        Schedule([this, code, ip](){
+            this->ShowOtaInfo(code, ip);
+        });
+        return;
+    }
+
+    audio_service_.ResetDecoder();
+    ESP_LOGW(TAG,"DEV CODE:%s ip:%s", code.c_str(), ip.c_str());
+    struct digit_sound {
+        char digit;
+        const std::string_view& sound;
+    };
+    static const std::array<digit_sound, 10> digit_sounds{{
+        digit_sound{'0', Lang::Sounds::OGG_0},
+        digit_sound{'1', Lang::Sounds::OGG_1},
+        digit_sound{'2', Lang::Sounds::OGG_2},
+        digit_sound{'3', Lang::Sounds::OGG_3},
+        digit_sound{'4', Lang::Sounds::OGG_4},
+        digit_sound{'5', Lang::Sounds::OGG_5},
+        digit_sound{'6', Lang::Sounds::OGG_6},
+        digit_sound{'7', Lang::Sounds::OGG_7},
+        digit_sound{'8', Lang::Sounds::OGG_8},
+        digit_sound{'9', Lang::Sounds::OGG_9}
+    }};
+
+    Schedule([this,code,ip](){
+        auto display = Board::GetInstance().GetDisplay();
+        std::string message = Lang::Strings::UPDATE_BROWSER;
+        message += "\nhttp://vbota.esp32.cn/vbota";
+        if (!ip.empty()) {
+            message += "\n";
+            message += Lang::Strings::UPDATE_OR;
+            message += "\nhttp://" + ip;
+        }
+        message += "\n";
+        message += Lang::Strings::DEVICE_CODE + code;
+        display->SetStatus(Lang::Strings::UPDATE_MODE);
+        display->SetChatMessage("system", message.c_str());
+        PlaySound(Lang::Sounds::OGG_START_OTA);
+        for (const auto& digit : code) {
+            auto it = std::find_if(digit_sounds.begin(), digit_sounds.end(),
+                [digit](const digit_sound& ds) { return ds.digit == digit; });
+            if (it != digit_sounds.end()) {
+                PlaySound(it->sound);
+            }
+        }
+    });
+}
+#endif
+
+void Application::SendChatText(const std::string &text) {
+#ifdef CONFIG_OPENAI_LIVE
+    // 文本指令不能隐式开启持续采集麦克风的会话。
+    return;
+#endif
+  if (protocol_ == nullptr) {
+    return;
+  }
+  if (protocol_->IsAudioChannelOpened()==false) {
+    protocol_->OpenAudioChannel();
+  }
+//   if (device_state_ == kDeviceStateIdle) {
+//     ToggleChatState();
+//   } else
+  if (device_state_ == kDeviceStateSpeaking) {
+    Schedule([this]() { AbortSpeaking(kAbortReasonNone); });
+  }
+  char *text_str = (char*)malloc(strlen(text.c_str()) + 1);//防止被释放
+  strcpy(text_str, text.c_str());
+  xTaskCreate(
+      [](void *arg) {
+        auto text_str = (const char*)arg;
+        auto &app = Application::GetInstance();
+        // // 检查是否成功切换到listening状态(最多检查5次)
+        // for (int i = 0; i < 5; i++) {
+        //   auto device_state = app.GetDeviceState();
+        //   if (device_state == kDeviceStateListening) {
+        //     break;
+        //   }
+        //   vTaskDelay(pdMS_TO_TICKS(60));
+        // }
+        // 发送文本
+        app.Schedule([text_str]() {
+          auto &app = Application::GetInstance();
+          auto &protocol_ = app.protocol_;
+          auto &audio_service_ = app.audio_service_;
+          if (protocol_) {
+            auto codec = Board::GetInstance().GetAudioCodec();
+            //   codec->EnableInput(true);
+            //   codec->EnableOutput(true);
+            auto packet = audio_service_.GetMutePacket();
+            protocol_->SendAudio(std::move(packet));
+            auto json = cJSON_CreateObject();
+            cJSON_AddStringToObject(json, "type", "listen");
+            cJSON_AddStringToObject(json, "state", "detect");
+            cJSON_AddStringToObject(json, "text", text_str);
+            cJSON_GetStringValue(json);
+            auto json_str = cJSON_Print(json);
+            ESP_LOGI(TAG, "send chat text json:%s", json_str);
+            protocol_->SendText(std::string(json_str));
+            cJSON_Delete(json);
+            free((void*)text_str);// 释放内存
+          }
+        });
+        vTaskDelete(NULL);
+      },
+      "send_chat_text", 1024 * 4, (void*)text_str, 5, NULL);
+}

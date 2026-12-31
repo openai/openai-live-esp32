@@ -10,9 +10,9 @@ import yaml
 
 
 def verify(root: Path, transport: str, language: str):
-    build = root / "build-live"
+    build = root / "build"
     expected = Path(__file__).with_name("dependencies.lock").read_text()
-    actual = (root / "dependencies.lock").read_text().replace(f"path: {root}/", "path: ")
+    actual = (build / "dependencies.lock").read_text().replace(f"path: {root}/", "path: ")
     assert yaml.safe_load(expected) == yaml.safe_load(actual), "Dependency lock drift"
     config = (root / "sdkconfig.live").read_text().splitlines()
     assert "CONFIG_OPENAI_LIVE=y" in config
@@ -21,7 +21,7 @@ def verify(root: Path, transport: str, language: str):
     assert not any(line.startswith("CONFIG_OPENAI_API_KEY=") for line in config)
 
     locale = {"ZH_CN": "zh-CN", "EN_US": "en-US"}[language]
-    header = (root / "main/assets/lang_config.h").read_text()
+    header = (build / "assets/lang_config.h").read_text()
     assert f'constexpr const char* CODE = "{locale}";' in header, "Stale language header"
 
     flash = json.loads((build / "flasher_args.json").read_text())["flash_files"]
