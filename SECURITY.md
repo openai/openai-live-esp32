@@ -8,11 +8,16 @@ not a production credential-provisioning design.
   generates its credential header in an external cache with restrictive permissions.
 - Locally built ELF files, firmware images, object files, and flash backups can
   contain those credentials. Do not upload them to issues, releases, or public storage.
-- USB logs may contain network names, session IDs, and API errors. They also
-  contain transcripts if you enable `CONFIG_LIVE_ESP32_LOG_TRANSCRIPTS` or run
-  `live transcripts`. Review and sanitize logs before sharing them.
-- Screenshots may contain conversation text. Publish only captures you intend
-  to share.
+- By default, the ESP32 adapter logs each transcript event type and its text
+  length in UTF-8 bytes. With `CONFIG_LIVE_ESP32_LOG_TRANSCRIPTS=y`, the log
+  shows the actual words instead of the byte count. Older logs may already
+  contain both sides of the conversation.
+- Review and sanitize USB logs before sharing. Even with transcript logging
+  off, logs can include network names, session IDs and raw API error payloads.
+  Sonatino's `live transcripts` command prints retained captions. StackChan
+  Cinema's `cinema trace dump` can print excerpts recorded by opt-in tracing.
+- On-screen captions are independent of logging. Check screenshots and
+  screen recordings for conversation text before sharing them.
 - Rotate credentials if a device or build artifact is shared unintentionally.
 - For a product, design appropriate credential provisioning and device storage
   protection. The portable core leaves authentication to the application.

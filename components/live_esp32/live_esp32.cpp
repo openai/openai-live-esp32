@@ -7,6 +7,7 @@
 #include "session_control.hpp"
 #include "startup_greeting.hpp"
 #include "transcript.hpp"
+#include "transcript_event.hpp"
 #include "usage.hpp"
 #include <ctime>
 
@@ -478,6 +479,22 @@ void inference_status() {
                     : "Listening - speak naturally");
 }
 
+void publish_transcript(live_speaker_t speaker, const char *text,
+                        uint32_t start_ms, uint32_t end_ms) {
+  live_transcript_t captions;
+  portENTER_CRITICAL(&status_lock);
+  captions = transcripts;
+  portEXIT_CRITICAL(&status_lock);
+  live_captions::append(captions, speaker, text, start_ms, end_ms);
+  portENTER_CRITICAL(&status_lock);
+  transcripts = captions;
+  status.transcript_revision = captions.revision;
+  const bool woke = status.standby && !live_session_in_standby(session);
+  portEXIT_CRITICAL(&status_lock);
+  if (woke && live_session_state(session) == LIVE_ACTIVE && !stop)
+    inference_status();
+}
+
 void event(void *, const char *type, const char *json, size_t length) {
   if (!strcmp(type, "session.started")) {
     cJSON *root = cJSON_ParseWithLength(json, length);
@@ -516,7 +533,7 @@ void event(void *, const char *type, const char *json, size_t length) {
       ++tool_epoch;
     cJSON_Delete(root);
   } else if (!strcmp(type, "error")) {
-    // Server error envelopes contain no API key; keep diagnostics bounded.
+    // Error payloads may contain sensitive details. Bound the diagnostic.
     ESP_LOGE(TAG, "Live error: %.*s",
              static_cast<int>(std::min(length, size_t(1500))), json);
     error("Live API error - see USB log");
@@ -587,39 +604,7 @@ void event(void *, const char *type, const char *json, size_t length) {
     cJSON_Delete(root);
   } else if (!strcmp(type, "session.input_transcript.delta") ||
              !strcmp(type, "session.output_transcript.delta")) {
-    cJSON *root = cJSON_ParseWithLength(json, length);
-    cJSON *delta = cJSON_GetObjectItemCaseSensitive(root, "delta");
-    if (cJSON_IsString(delta)) {
-      auto time_ms = [root](const char *name) -> uint32_t {
-        const auto *value = cJSON_GetObjectItemCaseSensitive(root, name);
-        return cJSON_IsNumber(value) && value->valuedouble >= 0 &&
-                       value->valuedouble <= UINT32_MAX
-                   ? static_cast<uint32_t>(value->valuedouble)
-                   : 0;
-      };
-      const auto speaker = !strcmp(type, "session.input_transcript.delta")
-                               ? LIVE_SPEAKER_USER
-                               : LIVE_SPEAKER_ASSISTANT;
-      live_transcript_t captions;
-      portENTER_CRITICAL(&status_lock);
-      captions = transcripts;
-      portEXIT_CRITICAL(&status_lock);
-      live_captions::append(captions, speaker, delta->valuestring,
-                            time_ms("start_ms"), time_ms("end_ms"));
-      portENTER_CRITICAL(&status_lock);
-      transcripts = captions;
-      status.transcript_revision = captions.revision;
-      const bool woke = status.standby && !live_session_in_standby(session);
-      portEXIT_CRITICAL(&status_lock);
-      if (woke && live_session_state(session) == LIVE_ACTIVE && !stop)
-        inference_status();
-#if CONFIG_LIVE_ESP32_LOG_TRANSCRIPTS
-      ESP_LOGI(TAG, "%s: %s", type, delta->valuestring);
-#else
-      ESP_LOGI(TAG, "%s: %u bytes", type, unsigned(strlen(delta->valuestring)));
-#endif
-    }
-    cJSON_Delete(root);
+    live_captions::receive_delta(TAG, type, json, length, publish_transcript);
   } else {
     ESP_LOGI(TAG, "event: %s", type);
   }
