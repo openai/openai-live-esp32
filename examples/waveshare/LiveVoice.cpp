@@ -1,4 +1,5 @@
 #include "LiveVoice.hpp"
+#include "../common/SessionButton.hpp"
 #include "CaptionSamples.hpp"
 #include "CaptionText.hpp"
 #include "CaptionFont.hpp"
@@ -8,6 +9,7 @@
 #include "bsp/display.h"
 #include "bsp/esp-bsp.h"
 #include "bsp_board_extra.h"
+#include "driver/usb_serial_jtag_vfs.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
@@ -140,8 +142,9 @@ void wifi_scan() {
 void console(void *) {
   // Small, credential-free USB control surface for repeatable hardware smoke
   // tests.
-  char line[40];
-  size_t n = 0;
+  // The VFS otherwise converts stray CR bytes to command terminators.
+  usb_serial_jtag_vfs_set_rx_line_endings(ESP_LINE_ENDINGS_LF);
+  live_input::CommandLine<40> input;
   for (;;) {
     int c = getchar();
     if (c == EOF) {
@@ -149,9 +152,7 @@ void console(void *) {
       vTaskDelay(pdMS_TO_TICKS(20));
       continue;
     }
-    if (c == '\r' || c == '\n') {
-      line[n] = 0;
-      n = 0;
+    if (const char *line = input.feed(char(c))) {
       if (!strcmp(line, "live start"))
         start();
       else if (!strcmp(line, "live audio-test"))
@@ -218,10 +219,7 @@ void console(void *) {
                  (unsigned long)s.played_samples, s.session_id);
         wifi_status();
       }
-    } else if (n + 1 < sizeof(line))
-      line[n++] = c;
-    else
-      n = 0;
+    }
   }
 }
 lv_obj_t *button(lv_obj_t *parent, lv_event_cb_t cb, void *ctx) {
@@ -238,7 +236,7 @@ lv_obj_t *button(lv_obj_t *parent, lv_event_cb_t cb, void *ctx) {
                         LV_FLEX_ALIGN_CENTER);
   lv_obj_set_style_pad_column(b, 10, 0);
   lv_obj_remove_flag(b, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, ctx);
+  live_input::bind_button(b, cb, ctx);
   return b;
 }
 } // namespace
@@ -423,14 +421,19 @@ bool LiveVoice::run() {
   control_ = button(
       screen,
       [](lv_event_t *event) {
+        auto *app = static_cast<LiveVoice *>(lv_event_get_user_data(event));
         live_esp32_status_t s{};
         live_esp32_status(&s);
+        const auto selected = live_input::handle_button(
+            app->input_, event, live_input::action(s.busy, live_wifi::ready()));
+        if (selected == live_input::Action::None)
+          return;
         ESP_LOGI("LiveVoice", "Touch control: %s", s.busy ? "Stop" : "Start");
-        if (s.busy)
+        if (selected == live_input::Action::Stop)
           live_esp32_stop();
         else
           start();
-        static_cast<LiveVoice *>(lv_event_get_user_data(event))->refresh();
+        app->refresh();
       },
       this);
   lv_obj_align(control_, LV_ALIGN_BOTTOM_MID, 0, -inset);
@@ -666,6 +669,7 @@ void LiveVoice::refresh() {
                    uint32_t(esp_timer_get_time() - render_started));
     }
   }
+  input_.display(live_input::action(s.busy, network_ready));
   const int mode = s.busy ? (connected ? 2 : 1) : (network_ready ? 0 : 3);
   if (mode != control_mode_) {
     const uint32_t colors[] = {0x14221B, 0x211E16, 0x221518, 0x17191C};
@@ -785,6 +789,7 @@ void LiveVoice::inspectScreen(bool capture, bool reset) {
   }
 }
 bool LiveVoice::close() {
+  input_.display(live_input::Action::None);
   live_esp32_preconnect(false);
   live_esp32_stop();
   if (timer_) {
@@ -808,11 +813,13 @@ bool LiveVoice::close() {
   return true;
 }
 bool LiveVoice::back() {
+  input_.display(live_input::Action::None);
   live_esp32_preconnect(false);
   live_esp32_stop();
   return notifyCoreClosed();
 }
 bool LiveVoice::pause() {
+  input_.display(live_input::Action::None);
   live_esp32_preconnect(false);
   live_esp32_stop();
   if (timer_)
@@ -821,8 +828,10 @@ bool LiveVoice::pause() {
 }
 bool LiveVoice::resume() {
   live_esp32_preconnect(true);
-  if (timer_)
+  if (timer_) {
+    refresh();
     lv_timer_resume(timer_);
+  }
   return true;
 }
 bool LiveVoice::deinit() { return close(); }

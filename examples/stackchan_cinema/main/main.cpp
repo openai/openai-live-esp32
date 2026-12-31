@@ -7,6 +7,7 @@
 #include "Lights.hpp"
 #include "Motion.hpp"
 #include "MotionPolicy.hpp"
+#include "SessionInput.hpp"
 #include "driver/usb_serial_jtag.h"
 #include "esp_app_desc.h"
 #include "esp_log.h"
@@ -169,27 +170,14 @@ extern "C" void app_main() {
   ESP_LOGI(TAG,
            "StackChan Live Voice ready; USB live "
            "status/start/stop/audio-test/jitter-test/photo-test/diagnostics");
-  char line[288];
-  size_t used = 0;
-  bool discard = false;
+  live_input::CommandLine<288> line;
   for (;;) {
     char input[64];
     int n = usb_serial_jtag_read_bytes(input, sizeof(input), pdMS_TO_TICKS(50));
     for (int i = 0; i < n; ++i) {
-      if (input[i] == '\r')
-        continue;
-      if (input[i] == '\n') {
-        line[used] = 0;
-        if (!discard && used) {
-          command(line);
-          fflush(stdout);
-        }
-        used = 0;
-        discard = false;
-      } else if (used + 1 < sizeof(line) && !discard) {
-        line[used++] = input[i];
-      } else {
-        discard = true;
+      if (const char *complete = line.feed(input[i])) {
+        command(complete);
+        fflush(stdout);
       }
     }
     board::view_update();

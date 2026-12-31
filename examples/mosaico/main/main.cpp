@@ -1,5 +1,6 @@
 #include "Board.hpp"
 #include "CryptoTest.hpp"
+#include "SessionInput.hpp"
 #include "bsp/esp_mosaico.h"
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
@@ -10,6 +11,7 @@
 #include "freertos/task.h"
 #include "live_voice_secrets.h"
 #include "nvs_flash.h"
+#include "vfs_tinyusb.h"
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -194,9 +196,10 @@ extern "C" void app_main() {
                 "status/start/stop/photo-test/tool");
   ESP_ERROR_CHECK(xTaskCreate(
                       [](void *) {
-                        char line[640];
-                        size_t used = 0;
-                        bool discard = false;
+                        // Preserve CR for validation before dispatch.
+                        esp_vfs_tusb_cdc_set_rx_line_endings(
+                            ESP_LINE_ENDINGS_LF);
+                        live_input::CommandLine<640> line;
                         for (;;) {
                           int c = getchar();
                           if (c < 0) {
@@ -204,18 +207,8 @@ extern "C" void app_main() {
                             vTaskDelay(pdMS_TO_TICKS(20));
                             continue;
                           }
-                          if (c == '\r')
-                            continue;
-                          if (c == '\n') {
-                            line[used] = 0;
-                            if (!discard && used)
-                              command(line);
-                            used = 0;
-                            discard = false;
-                          } else if (!discard && used + 1 < sizeof(line)) {
-                            line[used++] = char(c);
-                          } else
-                            discard = true;
+                          if (const char *complete = line.feed(char(c)))
+                            command(complete);
                         }
                       },
                       "console", 8192, nullptr, 1, nullptr) == pdPASS

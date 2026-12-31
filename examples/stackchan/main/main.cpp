@@ -5,6 +5,7 @@
 #include "Motion.hpp"
 #include "MotionPolicy.hpp"
 #include "Power.hpp"
+#include "SessionInput.hpp"
 #include "Video.hpp"
 #include "driver/usb_serial_jtag.h"
 #include "esp_app_desc.h"
@@ -21,13 +22,16 @@
 namespace {
 constexpr const char *TAG = "StackChanLive";
 bool power_key = false;
-void toggle_session() {
+live_input::Action current_action() {
   live_esp32_status_t state{};
   live_esp32_status(&state);
-  if (state.busy) {
+  return live_input::action(state.busy, board::wifi_ready());
+}
+void apply_action(live_input::Action selected) {
+  if (selected == live_input::Action::Stop) {
     stackchan::cancel_motion();
     live_esp32_stop();
-  } else if (board::wifi_ready()) {
+  } else if (selected == live_input::Action::Start) {
     live_esp32_start();
   }
 }
@@ -38,7 +42,7 @@ void command(const char *line) {
   if (!strcmp(line, "live start"))
     result = board::wifi_ready() ? live_esp32_start() : ESP_ERR_INVALID_STATE;
   else if (!strcmp(line, "live toggle"))
-    toggle_session();
+    apply_action(current_action());
   else if (!strcmp(line, "live preconnect-on"))
     live_esp32_preconnect(true);
   else if (!strcmp(line, "live preconnect-off"))
@@ -184,32 +188,23 @@ extern "C" void app_main() {
            "StackChan Live Voice ready; power_key=%d USB live "
            "status/start/stop/audio-test/jitter-test/photo-test/diagnostics",
            power_key);
-  char line[96];
-  size_t used = 0;
-  bool discard = false;
+  live_input::CommandLine<96> line;
   for (;;) {
     char input[64];
     int n = usb_serial_jtag_read_bytes(input, sizeof(input), pdMS_TO_TICKS(50));
     for (int i = 0; i < n; ++i) {
-      if (input[i] == '\r')
-        continue;
-      if (input[i] == '\n') {
-        line[used] = 0;
-        if (!discard && used) {
-          command(line);
-          fflush(stdout);
-        }
-        used = 0;
-        discard = false;
-      } else if (used + 1 < sizeof(line) && !discard) {
-        line[used++] = input[i];
-      } else {
-        discard = true;
+      if (const char *complete = line.feed(input[i])) {
+        command(complete);
+        fflush(stdout);
       }
     }
-    if (power_key && stackchan::power_click()) {
-      ESP_LOGI(TAG, "Power key short press");
-      toggle_session();
+    if (power_key) {
+      const auto selected = stackchan::power_action(current_action());
+      if (selected != live_input::Action::None &&
+          selected == current_action()) {
+        ESP_LOGI(TAG, "Power key short press");
+        apply_action(selected);
+      }
     }
     board::view_update();
     stackchan::lights_poll();

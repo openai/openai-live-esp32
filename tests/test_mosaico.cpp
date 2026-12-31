@@ -38,6 +38,18 @@ int main() {
   assert(!button.update(false, 480000));
   assert(!button.update(true, 500000));
   assert(button.update(true, 560000));
+  using live_input::Action;
+  ButtonEdge left;
+  assert(left.update_session(false, 0, Action::Stop) == Action::None);
+  assert(left.update_session(false, 60000, Action::Stop) == Action::None);
+  assert(left.update_session(true, 70000, Action::Stop) == Action::None);
+  // Remote close during debounce must not reopen the mic, even if held.
+  assert(left.update_session(true, 130000, Action::Start) == Action::None);
+  assert(left.update_session(true, 210000, Action::Start) == Action::None);
+  assert(left.update_session(false, 220000, Action::Start) == Action::None);
+  assert(left.update_session(false, 280000, Action::Start) == Action::None);
+  assert(left.update_session(true, 300000, Action::Start) == Action::None);
+  assert(left.update_session(true, 360000, Action::Start) == Action::Start);
   assert(!parse_arguments(nullptr));
   for (const char *json : {"{\"x\":{}}", "{\"x\":[]}", "[[[[]]]]", "{} junk",
                            "}\"x\"", "{", "{\"x\":\"unterminated"})

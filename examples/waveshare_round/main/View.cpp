@@ -1,7 +1,7 @@
 #include "Board.hpp"
 #include "CaptionFont.hpp"
 #include "CaptionText.hpp"
-#include "RoundInput.hpp"
+#include "SessionButton.hpp"
 #include "TranscriptPage.hpp"
 #include "UsageSummary.hpp"
 #include "bsp/esp32_s3_touch_amoled_1_75.h"
@@ -61,24 +61,16 @@ lv_obj_t *label(lv_obj_t *parent, int x, int y, int w, uint32_t color) {
 bool glyph(uint32_t codepoint) {
   return live_caption_view::has_glyph(caption_font, codepoint);
 }
-TouchControl control;
+live_input::TouchControl control;
 void press(lv_event_t *event) {
-  const auto code = lv_event_get_code(event);
-  if (code == LV_EVENT_PRESS_LOST) {
-    control.cancel();
-    return;
-  }
   live_esp32_status_t state{};
   live_esp32_status(&state);
-  const auto current = action(state.busy, wifi_ready());
-  if (code == LV_EVENT_PRESSED) {
-    control.press(current);
-    return;
-  }
-  const auto selected = control.click(current);
-  if (selected == Action::Stop)
+  const auto selected = live_input::handle_button(
+      control, event, live_input::action(state.busy, wifi_ready()));
+  if (selected == live_input::Action::Stop)
     live_esp32_stop();
-  else if (selected == Action::Start && live_esp32_start() == ESP_OK)
+  else if (selected == live_input::Action::Start &&
+           live_esp32_start() == ESP_OK)
     ESP_LOGI("RoundLive", "Start accepted via touch");
 }
 void render_captions() {
@@ -228,9 +220,7 @@ void view_init() {
   lv_obj_set_style_shadow_width(button, 0, 0);
   lv_obj_set_style_border_width(button, 1, 0);
   lv_obj_set_ext_click_area(button, 16);
-  lv_obj_add_event_cb(button, press, LV_EVENT_PRESSED, nullptr);
-  lv_obj_add_event_cb(button, press, LV_EVENT_PRESS_LOST, nullptr);
-  lv_obj_add_event_cb(button, press, LV_EVENT_CLICKED, nullptr);
+  live_input::bind_button(button, press);
   button_text = label(button, 0, 0, LV_SIZE_CONTENT, 0x8CDBAD);
   lv_obj_center(button_text);
   show(captions, false);
@@ -246,7 +236,7 @@ static void update_view() {
   live_esp32_status_t state{};
   live_esp32_status(&state);
   const bool online = wifi_ready();
-  control.display(action(state.busy, online));
+  control.display(live_input::action(state.busy, online));
   const bool transcripts = state.active;
   const bool final = !state.busy && state.usage.started;
   const bool large_start = !transcripts && !final && !state.busy;

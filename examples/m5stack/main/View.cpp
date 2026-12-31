@@ -1,6 +1,7 @@
 #include "Board.hpp"
 #include "CaptionText.hpp"
 #include "CaptionFont.hpp"
+#include "SessionButton.hpp"
 #include "TranscriptPage.hpp"
 #include "UsageSummary.hpp"
 #include "bsp/m5stack_core_s3.h"
@@ -116,19 +117,28 @@ lv_obj_t *label(lv_obj_t *parent, int x, int y, int w, uint32_t color) {
 bool glyph(uint32_t codepoint) {
   return live_caption_view::has_glyph(caption_font, codepoint);
 }
-void press(lv_event_t *) {
-  ++button_actions;
+live_input::TouchControl control;
+live_input::Action button_action = live_input::Action::None;
+void press(lv_event_t *event) {
   live_esp32_status_t state{};
   live_esp32_status(&state);
-  if (state.busy)
+  const auto selected = live_input::handle_button(
+      control, event, live_input::action(state.busy, wifi_ready()));
+  if (selected == live_input::Action::None)
+    return;
+  ++button_actions;
+  if (selected == live_input::Action::Stop)
     live_esp32_stop();
-  else if (wifi_ready())
+  else
     live_esp32_start();
 }
 void reveal_controls(lv_event_t *) {
   controls_until_us = esp_timer_get_time() + 7000000;
   // This callback already owns the LVGL lock: no extra main-loop round trip.
-  show(button, !hardware_key);
+  if (!hardware_key) {
+    control.display(button_action);
+    show(button, true);
+  }
 }
 void movie_rendered(lv_event_t *event) {
   auto *display = static_cast<lv_display_t *>(lv_event_get_target(event));
@@ -256,7 +266,7 @@ void view_init(const char *title, bool power_control) {
   lv_obj_set_style_shadow_width(button, 0, 0);
   lv_obj_set_style_border_width(button, 1, 0);
   lv_obj_set_ext_click_area(button, 10);
-  lv_obj_add_event_cb(button, press, LV_EVENT_CLICKED, nullptr);
+  live_input::bind_button(button, press);
   button_text = label(button, 0, 0, LV_SIZE_CONTENT, profile->start);
   lv_obj_center(button_text);
   if (hardware_key) {
@@ -373,13 +383,17 @@ void view_update() {
     lv_obj_center(button_text);
   }
   show(welcome, !state.active && !final && !movie);
-  const char *status = wifi_ready() ? state.status : "Connecting Wi-Fi...";
+  const bool online = wifi_ready();
+  const char *status = online ? state.status : "Connecting Wi-Fi...";
   show(status_label, !state.active && !final && !movie &&
                          strcmp(status, "Ready - tap Start") != 0);
   const bool conversation_visible = transcripts && !shown_photo;
   show(captions, conversation_visible);
   show(usage, final && !movie);
-  show(button, !hardware_key && (controls || shown_photo || !movie));
+  const bool visible = !hardware_key && (controls || shown_photo || !movie);
+  show(button, visible);
+  button_action = live_input::action(state.busy, online);
+  control.display(visible ? button_action : live_input::Action::None);
   if (hardware_key) {
     show(power_hint, !shown_photo);
     const char *hint = "";
@@ -387,7 +401,7 @@ void view_update() {
       hint = state.video_active ? "Camera on  /  Power to stop"
              : state.standby    ? "Speak to wake  /  Power stops"
                                 : "Power to stop";
-    } else if (wifi_ready()) {
+    } else if (online) {
       hint =
           state.instant_ready ? "Ready  /  Power to start" : "Power to start";
     }
@@ -425,10 +439,10 @@ void view_update() {
       text(values[i], value);
     }
   }
-  const uint32_t color = state.active   ? profile->stop
-                         : state.busy   ? profile->assistant
-                         : wifi_ready() ? profile->start
-                                        : 0x82949B;
+  const uint32_t color = state.active ? profile->stop
+                         : state.busy ? profile->assistant
+                         : online     ? profile->start
+                                      : 0x82949B;
   const char *control_text = state.busy ? "Stop" : "Start";
   if (strcmp(lv_label_get_text(button_text), control_text)) {
     text(button_text, control_text);
@@ -444,7 +458,7 @@ void view_update() {
         lv_color_mix(lv_color_hex(color), lv_color_black(), profile->border),
         0);
   }
-  if (wifi_ready() || state.busy)
+  if (online || state.busy)
     lv_obj_remove_state(button, LV_STATE_DISABLED);
   else
     lv_obj_add_state(button, LV_STATE_DISABLED);

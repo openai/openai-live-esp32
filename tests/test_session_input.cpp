@@ -1,9 +1,9 @@
-#include "RoundInput.hpp"
+#include "SessionInput.hpp"
 #include <cassert>
 #include <string>
 #include <vector>
 
-using namespace board;
+using namespace live_input;
 
 static void touch() {
   TouchControl input;
@@ -55,8 +55,22 @@ static void touch() {
   assert(input.click(Action::Stop) == Action::Stop);
 }
 
-static void usb() {
-  CommandLine line;
+static void physical() {
+  PressIntent button;
+  assert(button.click(Action::Start) == Action::None);
+  button.press(Action::Stop);
+  assert(button.click(Action::Start) == Action::None);
+  button.press(Action::None);
+  assert(button.click(Action::Start) == Action::None);
+  button.press(Action::Start);
+  assert(button.click(Action::Start) == Action::Start);
+  assert(button.click(Action::Start) == Action::None);
+  button.press(Action::Stop);
+  assert(button.click(Action::Stop) == Action::Stop);
+}
+
+template <size_t Capacity> static void usb() {
+  CommandLine<Capacity> line;
   std::vector<std::string> commands;
   auto feed = [&](const std::string &s) {
     for (char c : s)
@@ -65,16 +79,29 @@ static void usb() {
   };
   feed("live start" + std::string(1, '\0') + "bad\n");
   feed("live st\rart\nlive start\r\r\n");
-  feed(std::string(96, 'a') + "live start\n\r\n");
+  feed(std::string(Capacity, 'a') + "live start\n\r\n");
+  feed("live start\rjunk\nlive start\x7f\nlive start\x01\n");
+  feed("live toggle" + std::string(1, '\0') + "bad\n");
   feed("live st");
   assert(commands.empty());
   feed("art\r");
   feed("\nlive stop\n");
   assert(commands.size() == 2 && commands[0] == "live start" &&
          commands[1] == "live stop");
+
+  const std::string full(Capacity - 1, 'z');
+  const std::string cue = "cinema cue 海辺";
+  const std::string tool = "live tool set {\t\"x\":\"雪\"}";
+  commands.clear();
+  feed(full + "\r\n" + full + "x\n" + cue + "\n" + tool + "\r\n");
+  assert((commands == std::vector<std::string>{full, cue, tool}));
 }
 
 int main() {
   touch();
-  usb();
+  physical();
+  usb<40>();  // Waveshare launcher
+  usb<96>();  // M5Stack, StackChan, Sonatino and round Waveshare
+  usb<288>(); // Cinema
+  usb<640>(); // Mosaico
 }
