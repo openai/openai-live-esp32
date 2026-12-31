@@ -3,6 +3,10 @@
 #include <cstdio>
 
 int main() {
+  // Losing an IP lease is not the same as losing Wi-Fi association.
+  assert(!live_wifi::association_lost(false, false));
+  assert(live_wifi::association_lost(true, false));
+  assert(live_wifi::association_lost(false, true));
   // A connection arriving just before the old scan deadline must receive a
   // full DHCP window; expiry still allows recovery from a stalled DHCP server.
   assert(!live_wifi::waiting_for_dhcp(30000, 0));

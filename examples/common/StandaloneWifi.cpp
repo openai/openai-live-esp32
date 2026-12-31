@@ -26,15 +26,20 @@ void event(void *, esp_event_base_t base, int32_t id, void *data) {
     ready = true;
     live_esp32_network_changed(true);
     ESP_LOGI(TAG, "IP acquired; ready");
-  } else if ((base == WIFI_EVENT && (id == WIFI_EVENT_STA_DISCONNECTED ||
-                                     id == WIFI_EVENT_STA_STOP)) ||
-             (base == IP_EVENT && id == IP_EVENT_STA_LOST_IP)) {
+  } else if (base == WIFI_EVENT &&
+             live_wifi::association_lost(id == WIFI_EVENT_STA_DISCONNECTED,
+                                         id == WIFI_EVENT_STA_STOP)) {
     ready = false;
     associated_at = 0;
     live_esp32_network_changed(false);
-    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED)
+    if (id == WIFI_EVENT_STA_DISCONNECTED)
       ESP_LOGW(TAG, "Disconnected reason=%u",
                static_cast<wifi_event_sta_disconnected_t *>(data)->reason);
+  } else if (base == IP_EVENT && id == IP_EVENT_STA_LOST_IP) {
+    // DHCP loss does not mean the station left the AP. Preserve the
+    // association timestamp so run() keeps the DHCP grace period active.
+    ready = false;
+    live_esp32_network_changed(false);
   }
 }
 void run(void *) {
