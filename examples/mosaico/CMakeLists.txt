@@ -7,8 +7,9 @@ set(LIVE_USE_MANAGED_CJSON ON CACHE BOOL "Use the IDF 6 managed cJSON component"
 if(NOT EXISTS "${mosaico}/esp-mosaico-bsp/components/esp-mosaico-bsp/CMakeLists.txt")
     message(FATAL_ERROR "Run tools/prepare_mosaico.py first")
 endif()
+include("${CMAKE_CURRENT_LIST_DIR}/../../components/live_peer/deps.cmake")
 set(EXTRA_COMPONENT_DIRS
-    "$ENV{LIVE_PEER_DEPS_DIR}/mbedtls"
+    "${LIVE_PEER_DEPS}/mbedtls"
     "../../components/live" "../../components/live_esp32" "../../components/live_peer"
     "${mosaico}/esp-mosaico-bsp/components/esp-mosaico-bsp"
     "${mosaico}/esp-mosaico-bsp/components/mosaico_module_mgr"

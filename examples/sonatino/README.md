@@ -44,7 +44,6 @@ python tools/prepare_sonatino.py \
   --key-file "$HOME/.config/openai-live-esp32/api-key" \
   --wifi-file "$HOME/.config/openai-live-esp32/wifi.json"
 export LIVE_VOICE_PRIVATE_DIR="$HOME/.cache/openai-live-sonatino/private"
-export LIVE_PEER_DEPS_DIR="$HOME/.cache/openai-live-sonatino/vendor/peer"
 idf.py -C examples/sonatino build
 ```
 
