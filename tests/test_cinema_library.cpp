@@ -231,9 +231,15 @@ int main() {
       field(root, "screen_clip"))); // Never pretend the queued clip is visible.
   cJSON_Delete(root);
   backend.reject_play = true;
-  root = call("play_video", "{\"clip_id\":1}");
-  assert(field(root, "error") && backend.mutations == 1);
-  cJSON_Delete(root);
+  for (bool autoplay : {false, true}) {
+    root = autoplay
+               ? call("search_videos", R"({"query":"boat","offset":0,"play":true})")
+               : call("play_video", R"({"clip_id":1})");
+    assert(field(root, "error") && backend.mutations == 1);
+    assert(!strcmp(field(root, "request_status")->valuestring, "not_queued"));
+    assert(!field(root, "request_id") && !field(root, "requested_clip"));
+    cJSON_Delete(root);
+  }
   backend.cancelled = true;
   root = call("play_video", "{\"clip_id\":1}");
   assert(field(root, "error") && backend.mutations == 1);
@@ -253,6 +259,7 @@ int main() {
   root = cJSON_Parse(result);
   assert(root && field(root, "error") && !late_cancel.mutations);
   assert(!strcmp(field(root, "request_status")->valuestring, "not_queued"));
+  assert(!field(root, "request_id") && !field(root, "requested_clip"));
   cJSON_Delete(root);
 
   // Round-trip long multilingual/control-heavy descriptions through repeated

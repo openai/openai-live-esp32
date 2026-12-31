@@ -282,6 +282,10 @@ bool execute_library_tool(const char *name, const char *arguments, char *out,
     }
     uint32_t ticket = 0;
     if (!backend.proceed() || !backend.play(id, ticket, matches)) {
+      // No ticket was issued. Don't expose the sizing placeholder as a real
+      // request, or report the clip as requested when it was never queued.
+      cJSON_DeleteItemFromObjectCaseSensitive(root, "request_id");
+      cJSON_DeleteItemFromObjectCaseSensitive(root, "requested_clip");
       cJSON_DeleteItemFromObjectCaseSensitive(root, "request_status");
       json.text(root, "request_status", "not_queued");
       return error("playback_unavailable");
