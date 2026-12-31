@@ -799,7 +799,7 @@ void tick() {
     ++scene_epoch;
   portEXIT_CRITICAL(&lock);
   static bool active = false;
-  static uint32_t observed = 0, submitted = 0;
+  static uint32_t observed = 0;
   static int64_t changed = 0, last = 0;
   static TranscriptCursor transcript_cursor;
   live_esp32_status_t state{};
@@ -815,7 +815,6 @@ void tick() {
   }
   if (!active && state.active) {
     transcript_cursor = {};
-    submitted = UINT32_MAX;
     last = now - 10000000;
   }
   active = state.active;
@@ -825,7 +824,7 @@ void tick() {
     observed = state.transcript_revision;
     changed = now;
   }
-  if (observed == submitted || now - last < 5000000 ||
+  if (observed == transcript_cursor.drained_revision || now - last < 5000000 ||
       (now - changed < 500000 && now - last < 8000000))
     return;
   live_transcript_t transcript{};
@@ -843,7 +842,6 @@ void tick() {
   if (enqueue(cue_text, false,
               block.speaker == LIVE_SPEAKER_USER ? 'u' : 'a')) {
     transcript_cursor.accept(transcript, unsigned(index));
-    submitted = observed;
     last = now;
   }
 }

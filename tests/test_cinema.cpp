@@ -296,9 +296,12 @@ int main(int argc, char **argv) {
     assert(captions.last_speaker == LIVE_SPEAKER_ASSISTANT);
     assert(cursor.next(captions) == 0); // Fast replies cannot hide the user.
     assert(cursor.next(captions) == 0); // Failed enqueue must be retried.
+    // No new revision is needed to process the assistant after the user.
     cursor.accept(captions, 0);
+    assert(cursor.drained_revision != captions.revision);
     assert(cursor.next(captions) == 1);
     cursor.accept(captions, 1);
+    assert(cursor.drained_revision == captions.revision);
     assert(cursor.next(captions) == -1);
     live_captions::append(captions, LIVE_SPEAKER_USER, " and boats", 201, 300);
     assert(cursor.next(captions) ==

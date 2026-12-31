@@ -9,6 +9,7 @@ namespace cinema {
 // ticks. Process unseen user text first, even when the latest delta is from the
 // assistant. IDs/generations remain stable across caption ring rollover.
 struct TranscriptCursor {
+  uint32_t drained_revision = UINT32_MAX;
   struct Seen {
     uint32_t generation = 0, id = 0;
     size_t length = 0;
@@ -38,6 +39,9 @@ struct TranscriptCursor {
     const auto &block = transcript.blocks[index];
     seen[block.speaker] = {transcript.generation, block.id, strlen(block.text),
                            true};
+    // Two speakers can have new text in the same snapshot.
+    if (next(transcript) < 0)
+      drained_revision = transcript.revision;
   }
 };
 } // namespace cinema
