@@ -943,7 +943,7 @@
          default:
              return( PSA_ERROR_BAD_STATE );
      }
-@@ -1720,6 +2212,21 @@
+@@ -1720,6 +2212,19 @@
               * cycle through all known transparent accelerators */
  
  #if defined(PSA_CRYPTO_ACCELERATOR_DRIVER_PRESENT)
@@ -955,9 +955,7 @@
 +                        additional_data, additional_data_length,
 +                        plaintext, plaintext_length,
 +                        ciphertext, ciphertext_size, ciphertext_length );
-+#ifdef MBEDTLS_GCM_NON_AES_CIPHER_SOFT_FALLBACK
 +            if( status != PSA_ERROR_NOT_SUPPORTED )
-+#endif /* MBEDTLS_GCM_NON_AES_CIPHER_SOFT_FALLBACK */
 +            {
 +                return( status );
 +            }
@@ -965,7 +963,7 @@
  #if defined(PSA_CRYPTO_DRIVER_TEST)
              status = mbedtls_test_transparent_aead_encrypt(
                           attributes, key_buffer, key_buffer_size,
-@@ -1782,6 +2289,21 @@
+@@ -1782,6 +2287,19 @@
               * cycle through all known transparent accelerators */
  
  #if defined(PSA_CRYPTO_ACCELERATOR_DRIVER_PRESENT)
@@ -977,9 +975,7 @@
 +                        additional_data, additional_data_length,
 +                        ciphertext, ciphertext_length,
 +                        plaintext, plaintext_size, plaintext_length );
-+#ifdef MBEDTLS_GCM_NON_AES_CIPHER_SOFT_FALLBACK
 +            if( status != PSA_ERROR_NOT_SUPPORTED )
-+#endif /* MBEDTLS_GCM_NON_AES_CIPHER_SOFT_FALLBACK */
 +            {
 +                return( status );
 +            }
@@ -987,7 +983,7 @@
  #if defined(PSA_CRYPTO_DRIVER_TEST)
              status = mbedtls_test_transparent_aead_decrypt(
                          attributes, key_buffer, key_buffer_size,
-@@ -1841,6 +2363,21 @@
+@@ -1841,6 +2359,19 @@
               * cycle through all known transparent accelerators */
  
  #if defined(PSA_CRYPTO_ACCELERATOR_DRIVER_PRESENT)
@@ -999,9 +995,7 @@
 +            if ( status == PSA_SUCCESS ) {
 +                operation->id = ESP_AES_TRANSPARENT_DRIVER_ID;
 +            }
-+#ifdef MBEDTLS_GCM_NON_AES_CIPHER_SOFT_FALLBACK
 +            if( status != PSA_ERROR_NOT_SUPPORTED )
-+#endif /* MBEDTLS_GCM_NON_AES_CIPHER_SOFT_FALLBACK */
 +            {
 +                return( status );
 +            }
@@ -1009,7 +1003,7 @@
  #if defined(PSA_CRYPTO_DRIVER_TEST)
              operation->id = MBEDTLS_TEST_TRANSPARENT_DRIVER_ID;
              status = mbedtls_test_transparent_aead_encrypt_setup(
-@@ -1895,6 +2432,21 @@
+@@ -1895,6 +2426,19 @@
               * cycle through all known transparent accelerators */
  
  #if defined(PSA_CRYPTO_ACCELERATOR_DRIVER_PRESENT)
@@ -1021,9 +1015,7 @@
 +            if ( status == PSA_SUCCESS ) {
 +                operation->id = ESP_AES_TRANSPARENT_DRIVER_ID;
 +            }
-+#ifdef MBEDTLS_GCM_NON_AES_CIPHER_SOFT_FALLBACK
 +            if( status != PSA_ERROR_NOT_SUPPORTED )
-+#endif /* MBEDTLS_GCM_NON_AES_CIPHER_SOFT_FALLBACK */
 +            {
 +                return( status );
 +            }
@@ -1031,7 +1023,7 @@
  #if defined(PSA_CRYPTO_DRIVER_TEST)
              operation->id = MBEDTLS_TEST_TRANSPARENT_DRIVER_ID;
              status = mbedtls_test_transparent_aead_decrypt_setup(
-@@ -1949,6 +2501,13 @@
+@@ -1949,6 +2493,13 @@
  #endif /* MBEDTLS_PSA_BUILTIN_AEAD */
  
  #if defined(PSA_CRYPTO_ACCELERATOR_DRIVER_PRESENT)
@@ -1045,7 +1037,7 @@
  #if defined(PSA_CRYPTO_DRIVER_TEST)
          case MBEDTLS_TEST_TRANSPARENT_DRIVER_ID:
              return( mbedtls_test_transparent_aead_set_nonce(
-@@ -1983,6 +2542,10 @@
+@@ -1983,6 +2534,10 @@
  #endif /* MBEDTLS_PSA_BUILTIN_AEAD */
  
  #if defined(PSA_CRYPTO_ACCELERATOR_DRIVER_PRESENT)
@@ -1056,7 +1048,7 @@
  #if defined(PSA_CRYPTO_DRIVER_TEST)
          case MBEDTLS_TEST_TRANSPARENT_DRIVER_ID:
              return( mbedtls_test_transparent_aead_set_lengths(
-@@ -2017,6 +2580,13 @@
+@@ -2017,6 +2572,13 @@
  #endif /* MBEDTLS_PSA_BUILTIN_AEAD */
  
  #if defined(PSA_CRYPTO_ACCELERATOR_DRIVER_PRESENT)
@@ -1070,7 +1062,7 @@
  #if defined(PSA_CRYPTO_DRIVER_TEST)
          case MBEDTLS_TEST_TRANSPARENT_DRIVER_ID:
              return( mbedtls_test_transparent_aead_update_ad(
-@@ -2055,6 +2625,12 @@
+@@ -2055,6 +2617,12 @@
  #endif /* MBEDTLS_PSA_BUILTIN_AEAD */
  
  #if defined(PSA_CRYPTO_ACCELERATOR_DRIVER_PRESENT)
@@ -1083,7 +1075,7 @@
  #if defined(PSA_CRYPTO_DRIVER_TEST)
          case MBEDTLS_TEST_TRANSPARENT_DRIVER_ID:
              return( mbedtls_test_transparent_aead_update(
-@@ -2099,6 +2675,12 @@
+@@ -2099,6 +2667,12 @@
  #endif /* MBEDTLS_PSA_BUILTIN_AEAD */
  
  #if defined(PSA_CRYPTO_ACCELERATOR_DRIVER_PRESENT)
@@ -1096,7 +1088,7 @@
  #if defined(PSA_CRYPTO_DRIVER_TEST)
          case MBEDTLS_TEST_TRANSPARENT_DRIVER_ID:
              return( mbedtls_test_transparent_aead_finish(
-@@ -2163,6 +2745,27 @@
+@@ -2163,6 +2737,27 @@
  #endif /* MBEDTLS_PSA_BUILTIN_AEAD */
  
  #if defined(PSA_CRYPTO_ACCELERATOR_DRIVER_PRESENT)
@@ -1124,7 +1116,7 @@
  #if defined(PSA_CRYPTO_DRIVER_TEST)
          case MBEDTLS_TEST_TRANSPARENT_DRIVER_ID:
              return( mbedtls_test_transparent_aead_verify(
-@@ -2197,6 +2800,10 @@
+@@ -2197,6 +2792,10 @@
  #endif /* MBEDTLS_PSA_BUILTIN_AEAD */
  
  #if defined(PSA_CRYPTO_ACCELERATOR_DRIVER_PRESENT)
@@ -1135,7 +1127,7 @@
  #if defined(PSA_CRYPTO_DRIVER_TEST)
          case MBEDTLS_TEST_TRANSPARENT_DRIVER_ID:
              return( mbedtls_test_transparent_aead_abort(
-@@ -2235,6 +2842,27 @@
+@@ -2235,6 +2834,27 @@
              /* Key is stored in the slot in export representation, so
               * cycle through all known transparent accelerators */
  #if defined(PSA_CRYPTO_ACCELERATOR_DRIVER_PRESENT)
@@ -1163,7 +1155,7 @@
  #if defined(PSA_CRYPTO_DRIVER_TEST)
              status = mbedtls_test_transparent_mac_compute(
                  attributes, key_buffer, key_buffer_size, alg,
-@@ -2266,6 +2894,18 @@
+@@ -2266,6 +2886,18 @@
                  mac, mac_size, mac_length );
              return( status );
  #endif /* PSA_CRYPTO_DRIVER_TEST */
@@ -1182,7 +1174,7 @@
  #endif /* PSA_CRYPTO_ACCELERATOR_DRIVER_PRESENT */
          default:
              /* Key is declared with a lifetime not known to us */
-@@ -2299,6 +2939,32 @@
+@@ -2299,6 +2931,32 @@
              /* Key is stored in the slot in export representation, so
               * cycle through all known transparent accelerators */
  #if defined(PSA_CRYPTO_ACCELERATOR_DRIVER_PRESENT)
@@ -1215,7 +1207,7 @@
  #if defined(PSA_CRYPTO_DRIVER_TEST)
              status = mbedtls_test_transparent_mac_sign_setup(
                  &operation->ctx.transparent_test_driver_ctx,
-@@ -2342,6 +3008,19 @@
+@@ -2342,6 +3000,19 @@
  
              return( status );
  #endif /* PSA_CRYPTO_DRIVER_TEST */
@@ -1235,7 +1227,7 @@
  #endif /* PSA_CRYPTO_ACCELERATOR_DRIVER_PRESENT */
          default:
              /* Key is declared with a lifetime not known to us */
-@@ -2371,6 +3050,32 @@
+@@ -2371,6 +3042,32 @@
              /* Key is stored in the slot in export representation, so
               * cycle through all known transparent accelerators */
  #if defined(PSA_CRYPTO_ACCELERATOR_DRIVER_PRESENT)
@@ -1268,7 +1260,7 @@
  #if defined(PSA_CRYPTO_DRIVER_TEST)
              status = mbedtls_test_transparent_mac_verify_setup(
                  &operation->ctx.transparent_test_driver_ctx,
-@@ -2414,6 +3119,19 @@
+@@ -2414,6 +3111,19 @@
  
              return( status );
  #endif /* PSA_CRYPTO_DRIVER_TEST */
@@ -1288,7 +1280,7 @@
  #endif /* PSA_CRYPTO_ACCELERATOR_DRIVER_PRESENT */
          default:
              /* Key is declared with a lifetime not known to us */
-@@ -2440,6 +3158,16 @@
+@@ -2440,6 +3150,16 @@
  #endif /* MBEDTLS_PSA_BUILTIN_MAC */
  
  #if defined(PSA_CRYPTO_ACCELERATOR_DRIVER_PRESENT)
@@ -1305,7 +1297,7 @@
  #if defined(PSA_CRYPTO_DRIVER_TEST)
          case MBEDTLS_TEST_TRANSPARENT_DRIVER_ID:
              return( mbedtls_test_transparent_mac_update(
-@@ -2451,6 +3179,11 @@
+@@ -2451,6 +3171,11 @@
                          &operation->ctx.opaque_test_driver_ctx,
                          input, input_length ) );
  #endif /* PSA_CRYPTO_DRIVER_TEST */
@@ -1317,7 +1309,7 @@
  #endif /* PSA_CRYPTO_ACCELERATOR_DRIVER_PRESENT */
          default:
              (void) input;
-@@ -2474,6 +3207,16 @@
+@@ -2474,6 +3199,16 @@
  #endif /* MBEDTLS_PSA_BUILTIN_MAC */
  
  #if defined(PSA_CRYPTO_ACCELERATOR_DRIVER_PRESENT)
@@ -1334,7 +1326,7 @@
  #if defined(PSA_CRYPTO_DRIVER_TEST)
          case MBEDTLS_TEST_TRANSPARENT_DRIVER_ID:
              return( mbedtls_test_transparent_mac_sign_finish(
-@@ -2485,6 +3228,11 @@
+@@ -2485,6 +3220,11 @@
                          &operation->ctx.opaque_test_driver_ctx,
                          mac, mac_size, mac_length ) );
  #endif /* PSA_CRYPTO_DRIVER_TEST */
@@ -1346,7 +1338,7 @@
  #endif /* PSA_CRYPTO_ACCELERATOR_DRIVER_PRESENT */
          default:
              (void) mac;
-@@ -2508,6 +3256,16 @@
+@@ -2508,6 +3248,16 @@
  #endif /* MBEDTLS_PSA_BUILTIN_MAC */
  
  #if defined(PSA_CRYPTO_ACCELERATOR_DRIVER_PRESENT)
@@ -1363,7 +1355,7 @@
  #if defined(PSA_CRYPTO_DRIVER_TEST)
          case MBEDTLS_TEST_TRANSPARENT_DRIVER_ID:
              return( mbedtls_test_transparent_mac_verify_finish(
-@@ -2519,6 +3277,11 @@
+@@ -2519,6 +3269,11 @@
                          &operation->ctx.opaque_test_driver_ctx,
                          mac, mac_length ) );
  #endif /* PSA_CRYPTO_DRIVER_TEST */
@@ -1375,7 +1367,7 @@
  #endif /* PSA_CRYPTO_ACCELERATOR_DRIVER_PRESENT */
          default:
              (void) mac;
-@@ -2538,6 +3301,14 @@
+@@ -2538,6 +3293,14 @@
  #endif /* MBEDTLS_PSA_BUILTIN_MAC */
  
  #if defined(PSA_CRYPTO_ACCELERATOR_DRIVER_PRESENT)
@@ -1390,7 +1382,7 @@
  #if defined(PSA_CRYPTO_DRIVER_TEST)
          case MBEDTLS_TEST_TRANSPARENT_DRIVER_ID:
              return( mbedtls_test_transparent_mac_abort(
-@@ -2546,6 +3317,10 @@
+@@ -2546,6 +3309,10 @@
              return( mbedtls_test_opaque_mac_abort(
                          &operation->ctx.opaque_test_driver_ctx ) );
  #endif /* PSA_CRYPTO_DRIVER_TEST */
@@ -1401,7 +1393,7 @@
  #endif /* PSA_CRYPTO_ACCELERATOR_DRIVER_PRESENT */
          default:
              return( PSA_ERROR_INVALID_ARGUMENT );
-@@ -2652,6 +3427,13 @@
+@@ -2652,6 +3419,13 @@
                          salt, salt_length, output, output_size,
                          output_length ) );
  #endif /* PSA_CRYPTO_DRIVER_TEST */
