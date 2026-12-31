@@ -20,7 +20,7 @@ SNTP, and SDK network-state notifications. This implementation owns a worker
 and ESP-IDF Wi-Fi events; it is compiled by each standalone app with its private
 credential header. Waveshare continues using its launcher-specific manager.
 
-All four voice examples set `CONFIG_LWIP_UDP_RECVMBOX_SIZE=32` in their
+Every voice example sets `CONFIG_LWIP_UDP_RECVMBOX_SIZE=32` in its
 `sdkconfig.defaults` to absorb UDP arrival bursts before the shared WebRTC
 receiver drains the socket. ESP-IDF defaults do not override an existing
 generated `sdkconfig`; update this setting there or through `menuconfig` when

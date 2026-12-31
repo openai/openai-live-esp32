@@ -11,12 +11,15 @@ ctest --test-dir build-host --output-on-failure
 python -m unittest discover -s tests -p 'test_*.py'
 ```
 
-Thirteen CTest targets cover protocol handling, Wi-Fi selection, transcript buffering
-and pagination, caption text, PCM priming, usage accounting, preconnection state,
-mirror encoding, the ESP-IDF time shim, board PCM conversion/volume, and Sonatino
-button debouncing. Python tests cover
-credential configuration, framebuffer decoding, and fragmented/corrupted mirror
-streams, including recovery and bounded malformed input. Tests use
+CTest covers protocol handling, camera and board tools, Wi-Fi selection, transcript
+buffering and pagination, caption text, PCM priming, usage accounting,
+preconnection state, mirror encoding, the ESP-IDF time shim, and the board-specific
+audio, button, light, motion and cinema logic. Run `ctest --test-dir build-host -N`
+to list the current targets. Python tests cover credential configuration,
+dependency preparation, caption fonts, cinema packs, framebuffer decoding, and
+fragmented/corrupted mirror streams, including recovery and bounded malformed
+input. The cinema tests need the packages in
+[`tools/cinema-requirements.txt`](../tools/cinema-requirements.txt). Tests use
 synthetic inputs and never call the Live service. AddressSanitizer and
 UndefinedBehaviorSanitizer are enabled by default.
 
