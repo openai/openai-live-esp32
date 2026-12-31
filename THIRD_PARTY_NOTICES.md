@@ -28,7 +28,7 @@ not depend on Espressif's restricted peer or audio libraries.
 | Waveshare launcher and round-board adapter (decoder disabled) | `78e13f852929c2ab4f9d5e0ad1c50ea378dbf2b4` | [Apache-2.0](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.8/blob/78e13f852929c2ab4f9d5e0ad1c50ea378dbf2b4/LICENSE); nested components and assets retain their own notices |
 | Waveshare board components | `30d0ac3b8b6b27ebd402c5852819cbe0dab92749` | [Apache-2.0](https://github.com/waveshareteam/Waveshare-ESP32-components/blob/30d0ac3b8b6b27ebd402c5852819cbe0dab92749/LICENSE) |
 | WAV file player | `chmorgan/esp-audio-player` 1.1.0, `3cfeb3459e6c9be8055b507f520b2f5e8800b742` | [Apache-2.0](https://github.com/chmorgan/esp-audio-player/blob/3cfeb3459e6c9be8055b507f520b2f5e8800b742/LICENSE); modified to remove Helix MP3 resolution/linking and disable MP3 playback |
-| Chinese and Japanese captions (both Waveshare boards, CoreS3, StackChan, Mosaico) | Droid Sans Fallback 1.00c, AOSP `android-4.4_r1`, fetched and rasterized at build time using LVGL's bundled stb_truetype (public domain option) | [Apache-2.0](examples/common/fonts/LICENSE), [NOTICE](examples/common/fonts/NOTICE), [source, hash and coverage](examples/common/fonts/README.md#chinese-and-japanese-captions) |
+| Chinese and Japanese captions (the Waveshare boards, CoreS3, StackChan, Mosaico) | Droid Sans Fallback 1.00c, AOSP `android-4.4_r1`, fetched and rasterized at build time using LVGL's bundled stb_truetype (public domain option) | [Apache-2.0](examples/common/fonts/LICENSE), [NOTICE](examples/common/fonts/NOTICE), [source, hash and coverage](examples/common/fonts/README.md#chinese-and-japanese-captions) |
 | Shared Roboto bitmap fonts (display examples) | Roboto 2 `v2.138`, `Roboto-Medium.ttf` from `roboto-unhinted.zip` | [Apache-2.0](examples/common/fonts/LICENSE), copyright 2011 Google Inc.; [NOTICE](examples/common/fonts/NOTICE), [source and SHA-256 pins](examples/common/fonts/README.md) |
 | ESP-IDF | `v5.5.6` | [Apache-2.0 and component-specific licenses](https://github.com/espressif/esp-idf/tree/v5.5.6) |
 
@@ -73,6 +73,14 @@ The standalone round example downloads `waveshare/esp32_s3_touch_amoled_1_75`
 hashes are pinned in
 [`examples/waveshare_round/dependencies.lock`](examples/waveshare_round/dependencies.lock).
 No vendor board sources, launcher, Xiaozhi fonts, or media are copied here.
+
+The 1.75C example builds the same application against
+`waveshare/esp32_s3_touch_amoled_1_75c` 3.0.0 (Apache-2.0 in the downloaded
+`LICENSE`; [BSP registry](https://components.espressif.com/components/waveshare/esp32_s3_touch_amoled_1_75c/versions/3.0.0)),
+pinned in
+[`examples/waveshare_round_c/dependencies.lock`](examples/waveshare_round_c/dependencies.lock).
+That BSP does not resolve `esp_io_expander_tca9554`; every other component
+below is pinned to the same version and hash as the round example.
 
 | Component(s) and pinned versions | License / terms |
 | --- | --- |

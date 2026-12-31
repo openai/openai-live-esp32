@@ -1,4 +1,5 @@
 #include "Board.hpp"
+#include "Bsp.hpp"
 #include "driver/usb_serial_jtag.h"
 #include "esp_app_desc.h"
 #include "esp_log.h"
@@ -108,7 +109,7 @@ extern "C" void app_main() {
   live_esp32_preconnect(true);
   usb_serial_jtag_driver_config_t usb = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
   ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&usb));
-  ESP_LOGI(TAG, "Waveshare AMOLED 1.75 Live Voice ready; USB live "
+  ESP_LOGI(TAG, ROUND_BOARD_NAME " Live Voice ready; USB live "
                 "status/start/stop/audio-test/jitter-test/diagnostics");
   char line[96];
   size_t used = 0;

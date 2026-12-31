@@ -1,9 +1,11 @@
 #include "AudioFormat.hpp"
 #include "Board.hpp"
-#include "bsp/esp32_s3_touch_amoled_1_75.h"
+#include "Bsp.hpp"
 #include "esp_codec_dev_defaults.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include <algorithm>
 
 namespace board {
@@ -21,10 +23,46 @@ bool IRAM_ATTR tx_empty(i2s_chan_handle_t, i2s_event_data_t *, void *) {
   portEXIT_CRITICAL_ISR(&counter_lock);
   return false;
 }
+#ifdef ROUND_CODEC_RAIL_ALDO1
+// The BSP leaves the PMIC as it finds it, so a board whose earlier firmware
+// or power-on defaults left ALDO1 off would have silent codecs. Select 3.3 V
+// and enable the rail. Failure is not fatal: the rail may already be on.
+void codec_rail_on() {
+  i2c_device_config_t config{};
+  config.dev_addr_length = I2C_ADDR_BIT_LEN_7;
+  config.device_address = 0x34;
+  config.scl_speed_hz = 100000;
+  i2c_master_dev_handle_t pmic = nullptr;
+  const uint8_t voltage[] = {0x92, 0x1C}; // ALDO1: 0.5 V + 28 * 0.1 V
+  uint8_t enable[] = {0x90, 0};           // LDO on/off; bit 0 is ALDO1
+  esp_err_t err =
+      i2c_master_bus_add_device(bsp_i2c_get_handle(), &config, &pmic);
+  if (err == ESP_OK)
+    err = i2c_master_transmit_receive(pmic, enable, 1, enable + 1, 1, 100);
+  const bool was_on = err == ESP_OK && (enable[1] & 0x01);
+  if (err == ESP_OK && !was_on)
+    err = i2c_master_transmit(pmic, voltage, sizeof(voltage), 100);
+  if (err == ESP_OK && !was_on) {
+    enable[1] |= 0x01;
+    err = i2c_master_transmit(pmic, enable, sizeof(enable), 100);
+    vTaskDelay(pdMS_TO_TICKS(20)); // Let the rail settle before codec I2C.
+  }
+  if (pmic)
+    i2c_master_bus_rm_device(pmic);
+  if (err != ESP_OK)
+    ESP_LOGW("RoundAudio", "AXP2101 ALDO1 not configured: %s",
+             esp_err_to_name(err));
+  else
+    ESP_LOGI("RoundAudio", "AXP2101 ALDO1 %s", was_on ? "already on" : "on");
+}
+#endif
 } // namespace
 
 void audio_init() {
   ESP_ERROR_CHECK(bsp_i2c_init());
+#ifdef ROUND_CODEC_RAIL_ALDO1
+  codec_rail_on();
+#endif
   i2s_chan_config_t channels =
       I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
   channels.dma_desc_num = 6;
@@ -39,7 +77,8 @@ void audio_init() {
                                                        I2S_SLOT_MODE_STEREO);
   // Both codecs share clocks. Select the two front microphones only, so the
   // ES7210 uses stereo I2S instead of the vendor's four-slot AEC/TDM profile.
-  // GPIO42 is MCLK; GPIO16 belongs to the expansion connector.
+  // MCLK comes from the BSP: GPIO42 on the 1.75, where GPIO16 belongs to the
+  // expansion connector, and GPIO16 on the 1.75C.
   format.gpio_cfg.mclk = BSP_I2S_MCLK;
   format.gpio_cfg.bclk = BSP_I2S_SCLK;
   format.gpio_cfg.ws = BSP_I2S_LCLK;
@@ -92,7 +131,9 @@ void audio_init() {
   ESP_ERROR_CHECK((speaker && microphone) ? ESP_OK : ESP_ERR_NO_MEM);
   // These board resources live for the firmware lifetime. A reconnect opens
   // and closes the codecs, never allocates another I2S channel or codec.
-  ESP_LOGI("RoundAudio", "24 kHz duplex: mic GPIO10, speaker GPIO8, MCLK GPIO42");
+  ESP_LOGI("RoundAudio",
+           "24 kHz duplex: mic GPIO%d, speaker GPIO%d, MCLK GPIO%d",
+           BSP_I2S_DSIN, BSP_I2S_DOUT, BSP_I2S_MCLK);
 }
 
 esp_err_t audio_open(void *) {
