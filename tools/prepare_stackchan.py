@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Prepare private StackChan configuration and shared transport dependencies."""
-from prepare_m5stack import main
+
+from prepare_board import main
 
 if __name__ == "__main__":
-    main("openai-live-stackchan")
+    main("openai-live-stackchan", __doc__)
