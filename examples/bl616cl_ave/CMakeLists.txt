@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.15)
+include(../../components/live_bouffalo/build.cmake)
+if(NOT BOARD STREQUAL "bl616cl_ave_v10")
+    message(FATAL_ERROR "This display app requires BOARD=bl616cl_ave_v10")
+endif()
+include(../bouffalo_common/display.cmake)
+sdk_set_main_file(main.c)
+project(live_ave_display)

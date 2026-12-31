@@ -1,0 +1,9 @@
+include ../../components/live_bouffalo/defconfig
+
+CONFIG_BSP_DISPLAY=y
+CONFIG_DISPLAY_DEFAULT=y
+CONFIG_LVGL9=y
+CONFIG_LVGL9_PORT_DISP=y
+
+# Fit Live and LVGL in the BSP's 2 MiB application partition.
+CONFIG_GCC_OPTIMISE_LEVEL="-Os"

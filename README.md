@@ -186,6 +186,8 @@ Sonatino requires its external antenna. Its BOOT button shares the audio clock
 pin: **do not press BOOT during a call or audio test**. Firmware and pin mappings
 are specific to each named board; do not flash one example onto another device.
 
+For BL618DG Sirius and BL616CL AVE V10, see the [Bouffalo guide](examples/bouffalo_common/README.md).
+
 ## Waveshare screenshots
 
 These are unmodified framebuffer captures from the app running on a physical
