@@ -2,6 +2,15 @@
 
 Activate ESP-IDF 5.5.6 before running these commands from the repository root.
 
+## DOIT MZ33 product tests
+
+The [MZ33 workflow](../.github/workflows/doit_mz33.yml) builds Chinese WebRTC
+and English WebSocket firmware with synthetic credentials. It runs the vendor
+language tests and checks the dependency lock, linked UI and audio registration
+tables, touch driver, asset image hash and flash offsets. See the
+[hardware checklist](../examples/doit_mz33/README.md#hardware-validation-checklist)
+for the remaining on-device checks.
+
 ## Native tests
 
 ```sh
@@ -13,10 +22,8 @@ python -m unittest discover -s tests -p 'test_*.py'
 
 CTest targets cover protocol handling, Wi-Fi selection, transcript buffering
 and pagination, caption text, PCM priming, usage accounting, preconnection state,
-mirror encoding, the ESP-IDF time shim, board PCM conversion/volume, MZ33 speaker
-resampling, and Sonatino and MZ33 button debouncing. For physical MZ33 checks,
-use the [board checklist](../examples/doit_mz33/README.md#hardware-validation-checklist).
-Python tests cover
+mirror encoding, the ESP-IDF time shim, board PCM conversion/volume, and Sonatino
+button debouncing. Python tests cover
 credential configuration, framebuffer decoding, and fragmented/corrupted mirror
 streams, including recovery and bounded malformed input. Tests use
 synthetic inputs and never call the Live service. AddressSanitizer and

@@ -1,4 +1,4 @@
-"""Check the MZ33 driver selection and IDF linker fix without network access."""
+"""Exercise DOIT archive filtering and SDK staging without network access."""
 
 import hashlib
 import io
@@ -14,48 +14,62 @@ import prepare_doit_mz33 as mz33
 
 
 class Mz33PreparationTest(unittest.TestCase):
-    def test_rejects_bad_archive_before_extraction(self):
+    def test_rejects_wrong_archive_before_extraction(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "vendor"
-            with patch("urllib.request.urlopen", return_value=io.BytesIO(b"bad")):
-                with self.assertRaisesRegex(ValueError, "checksum"):
-                    mz33.prepare_drivers(root)
+            root = Path(tmp) / "firmware"
+            with self.assertRaisesRegex(ValueError, "checksum"):
+                mz33.extract_product(b"bad", root)
             self.assertFalse(root.exists())
 
-    def test_driver_subset_and_linker_table(self):
-        panel = "firmware/doit/MZ33-JJYX-S3-7014/esp_lcd_jd9855"
-        files = {
-            "LICENSE": b"license",
-            "components/vb_adapter/priv_inc/vb_protocol.h": b'section("vb_cmd_evt")',
-            "components/vb_adapter/link.lf": b"KEEP() SURROUND(vb_cmd_evt)",
-            "components/vb_adapter/vb_procotol.c": b"__start_vb_cmd_evt __stop_vb_cmd_evt",
-            panel + ".c": b"panel",
-            panel + ".h": b"header",
-            "components/other/main.c": b"skip",
-        }
+    def test_product_sources_without_vendor_configuration(self):
+        keep = [
+            "LICENSE",
+            "ui/page_manager/LICENSE",
+            "ui/page/home/pg_home.c",
+            "components/vb_adapter/vb_audio.c",
+            "main/protocols/openai_live.cc",
+            "firmware/_common/assets_fix/en-US/language.json",
+            mz33.BOARD + "/assets/SYS/neutral.gif",
+            mz33.BOARD + "/live.cfg",
+        ]
+        skip = ["sdkconfig", "sdkconfig.live", "build/app.bin", "components/vb6824/libs/lib.a"]
         data = io.BytesIO()
         with tarfile.open(fileobj=data, mode="w:gz") as archive:
-            for name, content in files.items():
-                info = tarfile.TarInfo(f"dahuangfeng-xiaozhi-{mz33.DOIT}/{name}")
-                info.size = len(content)
-                archive.addfile(info, io.BytesIO(content))
-        digest = hashlib.sha256(data.getvalue()).hexdigest()
-        data.seek(0)
-        with (
-            tempfile.TemporaryDirectory() as tmp,
-            patch.object(mz33, "DOIT_SHA256", digest),
-            patch("urllib.request.urlopen", return_value=data) as download,
+            for name in keep + skip:
+                archive.addfile(tarfile.TarInfo(f"dahuangfeng-xiaozhi-{mz33.DOIT}/{name}"))
+        blob = data.getvalue()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            mz33, "DOIT_SHA256", hashlib.sha256(blob).hexdigest()
         ):
             root = Path(tmp)
-            mz33.prepare_drivers(root)
-            mz33.prepare_drivers(root)
-            download.assert_called_once()
-            self.assertFalse((root / "components/other").exists())
-            for name in ("LICENSE", panel + ".c", panel + ".h"):
-                self.assertEqual((root / name).read_bytes(), files[name])
-            driver = root / "components/vb_adapter"
-            self.assertIn('".vb_cmd_evt"', (driver / "priv_inc/vb_protocol.h").read_text())
-            self.assertIn("ALIGN(4) SURROUND(vb_cmd_evt)", (driver / "link.lf").read_text())
-            self.assertEqual(
-                (driver / "vb_procotol.c").read_text(), "_vb_cmd_evt_start _vb_cmd_evt_end"
-            )
+            mz33.extract_product(blob, root)
+            for name in keep:
+                self.assertTrue((root / name).is_file(), name)
+            for name in skip:
+                self.assertFalse((root / name).exists(), name)
+
+    def test_repeat_preparation_preserves_device_settings_and_current_sdk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "firmware"
+            (root / "main").mkdir(parents=True)
+            config = root / "sdkconfig.live"
+            config.write_text("CONFIG_LANGUAGE_EN_US=y\n")
+            with (
+                patch("urllib.request.urlopen", return_value=io.BytesIO()) as download,
+                patch.object(mz33, "extract_product"),
+                patch("subprocess.run") as apply,
+            ):
+                mz33.prepare_product(root)
+                mz33.prepare_product(root)
+                download.assert_called_once()
+                apply.assert_called_once()
+            self.assertEqual(config.read_text(), "CONFIG_LANGUAGE_EN_US=y\n")
+            sdk = root / ".live/sdk"
+            for path in (
+                "components/live/live.c",
+                "components/live_peer/CMakeLists.txt",
+                "components/live_esp32/live_esp32.cpp",
+                "packages/peer/src/agent.c",
+            ):
+                self.assertTrue((sdk / path).samefile(mz33.SDK / path))
+            self.assertFalse((sdk / "components/live_esp32/idf_component.yml").exists())

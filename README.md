@@ -9,7 +9,8 @@ on supported ESP32 boards. The project has two parts.
 1. **Core SDK:** a portable C protocol library and an ESP-IDF WebRTC/Opus adapter.
 2. **Device examples:** a native Live Voice app for the **Waveshare
    ESP32-S3-Touch-AMOLED-1.8 V2**, integrated into its Brookesia launcher,
-   standalone apps for **DOIT MZ33**, **Waveshare ESP32-S3-Touch-AMOLED-1.75**, and
+   the **DOIT MZ33** speaker with its original touch UI and music controls,
+   standalone apps for the round **Waveshare ESP32-S3-Touch-AMOLED-1.75** and
    **M5Stack CoreS3 LITE**, and a screenless **Sonatino**
    headset example, plus **M5Stack StackChan** with camera/servos and
    **ESP-Mosaico** with camera, interaction module, and sensors.
@@ -57,7 +58,7 @@ The example apps initialize `live_esp32_config_t` in
 [`main.cpp`](examples/waveshare_round/main/main.cpp) (round Waveshare),
 [`main.cpp`](examples/m5stack/main/main.cpp) (M5Stack),
 [`main.cpp`](examples/stackchan/main/main.cpp) (StackChan),
-[`main.cpp`](examples/doit_mz33/main/main.cpp) (DOIT MZ33),
+[DOIT’s `openai_live.cc`](https://github.com/doit-open-org/dahuangfeng-xiaozhi/blob/a8a633860465ba8a91ffaad9b4a031c93c5e6487/main/protocols/openai_live.cc) (MZ33),
 [`main.cpp`](examples/mosaico/main/main.cpp) (Mosaico), or
 [`main.cpp`](examples/sonatino/main/main.cpp) (Sonatino). Set these fields before
 calling `live_esp32_init()`:
@@ -129,12 +130,12 @@ python tools/prepare_voice.py \
   --key-file "$HOME/.config/openai-live-esp32/api-key"
 ```
 
-Use [`prepare_doit_mz33.py`](tools/prepare_doit_mz33.py),
-[`prepare_waveshare_round.py`](tools/prepare_waveshare_round.py),
+Use [`prepare_waveshare_round.py`](tools/prepare_waveshare_round.py),
 [`prepare_m5stack.py`](tools/prepare_m5stack.py),
 [`prepare_stackchan.py`](tools/prepare_stackchan.py), or
 [`prepare_sonatino.py`](tools/prepare_sonatino.py) for those boards. Each also
-requires `--wifi-file`, as shown in the device guides. These scripts accept
+requires `--wifi-file`. The [DOIT MZ33 preparation script](tools/prepare_doit_mz33.py)
+can use the speaker’s built-in Wi-Fi setup instead. These scripts accept
 `OPENAI_API_KEY` from the environment instead of `--key-file`. Change the model
 environment variables above to use other models available to your account,
 then rerun preparation, build, and flash using the chosen device guide.
@@ -158,8 +159,8 @@ device to get started, or adapt its board drivers and controls for your own
 project. The same core SDK supports these integrations.
 
 **Chinese and Japanese captions** are enabled by default on both Waveshare
-boards, CoreS3, StackChan, DOIT MZ33 and Mosaico. Rebuild and flash to update
-existing devices. The first build downloads a pinned font and uses a native C compiler
+boards, CoreS3, StackChan and Mosaico. Rebuild and flash to update existing
+devices. The first build downloads a pinned font and uses a native C compiler
 to create the [caption bitmaps](examples/common/fonts/README.md). Pass
 `-DLIVE_CJK=OFF` to `idf.py` for a smaller firmware image.
 
@@ -182,7 +183,7 @@ uses 240 ms. See each device guide for its validation status.
 | M5Stack StackChan (K151) | CoreS3 microphones/speaker/camera and LCD; feedback pan/tilt servos | Short power press, Instant Connect, speech wake, live camera and head movement | [StackChan guide](examples/stackchan/README.md) |
 | M5Stack StackChan Cinema (K151, separate example) | Silent SD-card films with on-device semantic search, plus the same voice/camera/motion tools | Touch the film to reveal Start/Stop; transcript-driven scenes | [Cinema guide](examples/stackchan_cinema/README.md) |
 | ESP-Mosaico (ESP32-S31) | Microphone/speaker, 480 × 480 AMOLED, camera and interaction modules, IMU and haptics | Touch/AI/left-button Start/Stop; right-button mute; voice-directed camera, sensors, lights and infrared | [Mosaico guide](examples/mosaico/README.md) |
-| DOIT MZ33-JJYX-S3-7014 (build-tested only) | 7014 microphone/speaker front end, round 360 × 360 JD9855 LCD | Short power-key press to start/stop, USB commands | [MZ33 guide](examples/doit_mz33/README.md) |
+| DOIT MZ33-JJYX-S3-7014 | 7014 audio front end, round 360 × 360 JD9855 LCD and CST816D touch | Power key or wake word, touch menu, Bluetooth and TF card music, alarms and settings | [MZ33 product guide](examples/doit_mz33/README.md) |
 | Sonatino 3.1.x | External CTIA headset with mic; no display | BOOT release starts while idle; RESET reboots; USB `live stop` closes gracefully | [Sonatino guide](examples/sonatino/README.md) |
 
 A touchscreen tap must begin and end on the same available action. If a call
@@ -260,6 +261,15 @@ is needed at runtime. Movie files live on microSD, with a small preview in
 flash. Live voice and camera interpretation still use the OpenAI API.
 See the [cinema preparation, card loading, and build guide](examples/stackchan_cinema/README.md).
 
+## DOIT MZ33 speaker
+
+The [MZ33 example](examples/doit_mz33/README.md) builds the pinned DOIT
+speaker application with this checkout’s Live SDK. It keeps the home screen,
+animated expressions, captions, music player, timers and on-device settings.
+WebRTC is the default. The vendor also provides a selectable WebSocket client.
+The product image requires its original partition layout and 10 MiB asset
+image. Back up the device before switching firmware. Hardware checks are pending.
+
 ## Sonatino example app
 
 [`examples/sonatino`](examples/sonatino) runs the shared stack on the **Sonatino
@@ -285,7 +295,7 @@ python -m unittest discover -s tests -p 'test_*.py'
 
 Native tests cover protocol parsing and lifecycle, Wi-Fi selection, transcript
 buffering, PCM conversion/priming, usage snapshots, response deduplication,
-TLS cache lifecycle, and Sonatino and MZ33 button debouncing. They use synthetic fixtures,
+TLS cache lifecycle, and Sonatino button debouncing. They use synthetic fixtures,
 need no API key, and enable ASan/UBSan by default. Use
 `-DLIVE_SANITIZE=OFF` if your compiler lacks those runtimes.
 

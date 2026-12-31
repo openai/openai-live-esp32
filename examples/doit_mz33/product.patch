@@ -1,0 +1,145 @@
+--- a/components/vb_adapter/priv_inc/vb_protocol.h
++++ b/components/vb_adapter/priv_inc/vb_protocol.h
+@@ -15,3 +15,3 @@
+ #define VB_REGIST_CMD_EVT(command, cb) \
+-vb_cmd_evt_t command##_evt __attribute__((section("vb_cmd_evt"), used)) = { \
++vb_cmd_evt_t command##_evt __attribute__((section(".vb_cmd_evt"), used)) = { \
+         .cmd = command, \
+--- a/components/vb_adapter/vb_procotol.c
++++ b/components/vb_adapter/vb_procotol.c
+@@ -59,4 +59,4 @@
+
+-extern vb_cmd_evt_t __start_vb_cmd_evt[];
+-extern vb_cmd_evt_t __stop_vb_cmd_evt[];
++extern vb_cmd_evt_t _vb_cmd_evt_start[];
++extern vb_cmd_evt_t _vb_cmd_evt_end[];
+
+@@ -151,3 +151,3 @@
+ {
+-    for (uint8_t* t = (uint8_t*)__start_vb_cmd_evt; t < (uint8_t*)__stop_vb_cmd_evt; t+=sizeof(vb_cmd_evt_t))
++    for (uint8_t* t = (uint8_t*)_vb_cmd_evt_start; t < (uint8_t*)_vb_cmd_evt_end; t+=sizeof(vb_cmd_evt_t))
+     {
+--- a/components/vb_adapter/link.lf
++++ b/components/vb_adapter/link.lf
+@@ -17,2 +17,2 @@
+         vb_cmd_evt -> flash_rodata         # 然后对该 section 的这条映射追加 flags
+-            KEEP() SURROUND(vb_cmd_evt)
++            KEEP() ALIGN(4) SURROUND(vb_cmd_evt)
+--- a/ui/page_manager/inc/page_manager.h
++++ b/ui/page_manager/inc/page_manager.h
+@@ -208,5 +208,5 @@
+ #elif defined(__ELF__) || defined(__linux__)
+-  #define PAGE_SEC_USED __attribute__((section("cl_ui_page"), used))
++  #define PAGE_SEC_USED __attribute__((section(".cl_ui_page"), used))
+ #else
+-  #define PAGE_SEC_USED __attribute__((section("cl_ui_page"), used))
++  #define PAGE_SEC_USED __attribute__((section(".cl_ui_page"), used))
+ #endif
+@@ -216,6 +216,6 @@
+ #if defined(__ELF__) || defined(__linux__)
+-  extern page_handle_t __start_cl_ui_page[];
+-  extern page_handle_t __stop_cl_ui_page[];
+-  #define cl_ui_page_begin __start_cl_ui_page
+-  #define cl_ui_page_end   __stop_cl_ui_page
++  extern page_handle_t _cl_ui_page_start[];
++  extern page_handle_t _cl_ui_page_end[];
++  #define cl_ui_page_begin _cl_ui_page_start
++  #define cl_ui_page_end   _cl_ui_page_end
+ #endif
+@@ -223,3 +223,3 @@
+ #define REGIST_PAGE(n) \
+-    page_handle_t page_##n##_hd __attribute__((section("cl_ui_page"), used)) = { \
++    page_handle_t page_##n##_hd __attribute__((section(".cl_ui_page"), used)) = { \
+         .name = #n, \
+--- a/ui/cl_ui.c
++++ b/ui/cl_ui.c
+@@ -24,4 +24,4 @@
+ static page_manager_t *g_page_manager = NULL;
+-extern page_handle_t __start_cl_ui_page[];
+-extern page_handle_t __stop_cl_ui_page[];
++extern page_handle_t _cl_ui_page_start[];
++extern page_handle_t _cl_ui_page_end[];
+
+@@ -79,5 +79,5 @@
+ #ifdef SIMULATOR
+-    for (uint8_t* t = (uint8_t*)__start_cl_ui_page; t < (uint8_t*)__stop_cl_ui_page; t+=32)
+-#else
+-    for (uint8_t* t = (uint8_t*)__start_cl_ui_page; t < (uint8_t*)__stop_cl_ui_page; t+=sizeof(page_handle_t))
++    for (uint8_t* t = (uint8_t*)_cl_ui_page_start; t < (uint8_t*)_cl_ui_page_end; t+=32)
++#else
++    for (uint8_t* t = (uint8_t*)_cl_ui_page_start; t < (uint8_t*)_cl_ui_page_end; t+=sizeof(page_handle_t))
+ #endif
+--- a/main/link.lf
++++ b/main/link.lf
+@@ -17,2 +17,2 @@
+         cl_ui_page -> flash_rodata         # 然后对该 section 的这条映射追加 flags
+-            KEEP() SURROUND(cl_ui_page)
++            KEEP() ALIGN(4) SURROUND(cl_ui_page)
+--- a/main/protocols/openai_live.cc
++++ b/main/protocols/openai_live.cc
+@@ -4,2 +4,3 @@
+ #include "live_url.h"
++#include "live_voice_secrets.h"
+ #include <atomic>
+@@ -77,3 +78,4 @@
+
+-    auto result = esp_http_client_set_header(client, "Authorization", "Bearer " CONFIG_OPENAI_API_KEY);
++    const auto auth = std::string("Bearer ") + LIVE_API_KEY;
++    auto result = esp_http_client_set_header(client, "Authorization", auth.c_str());
+     if (result == ESP_OK) result = esp_http_client_set_header(client, "Content-Type", "application/json");
+@@ -112,4 +114,4 @@
+ bool OpenAiLive::Start() {
+-    if (!*CONFIG_OPENAI_API_KEY || strpbrk(CONFIG_OPENAI_API_KEY, " \t\r\n")) {
+-        ESP_LOGE("Live", "Configure OpenAI API Key in menuconfig");
++    if (!*LIVE_API_KEY || strpbrk(LIVE_API_KEY, " \t\r\n")) {
++        ESP_LOGE("Live", "Run tools/prepare_doit_mz33.py with an API key");
+         return false;
+@@ -126,3 +128,3 @@
+     if (url == "https://api.openai.com/v1/live/sessions") {
+-        cfg.api_key = CONFIG_OPENAI_API_KEY;
++        cfg.api_key = LIVE_API_KEY;
+     } else {
+@@ -130,3 +132,4 @@
+     }
+-    cfg.responses_model = "gpt-6-luna";
++    cfg.model = LIVE_MODEL;
++    cfg.responses_model = LIVE_RESPONSES_MODEL;
+     cfg.instructions = "You are a voice assistant. Reply briefly in the user's language. Delegate questions when needed.";
+--- a/main/protocols/live_websocket.cc
++++ b/main/protocols/live_websocket.cc
+@@ -2,2 +2,3 @@
+ #include "live_url.h"
++#include "live_voice_secrets.h"
+ #include "live_ws_events.h"
+@@ -28,3 +29,4 @@
+     config.ws_path = url.c_str() + parts.field_data[UF_PATH].off;
+-    config.auth = "Bearer " CONFIG_OPENAI_API_KEY;
++    const auto auth = std::string("Bearer ") + LIVE_API_KEY;
++    config.auth = auth.c_str();
+     if (esp_transport_ws_set_config(ws, &config) != ESP_OK) return false;
+--- a/main/Kconfig.projbuild
++++ b/main/Kconfig.projbuild
+@@ -25,8 +25,2 @@
+             key to this host and appends /live/sessions for HTTPS or WSS.
+-
+-    config OPENAI_API_KEY
+-        string "OpenAI API Key"
+-        help
+-            For private development only. The key is stored in sdkconfig.live
+-            and embedded in the firmware. Do not distribute either file.
+ endif
+--- a/main/boards/common/wifi_board.cc
++++ b/main/boards/common/wifi_board.cc
+@@ -17,2 +17,3 @@
+ #include <ssid_manager.h>
++#include "live_voice_secrets.h"
+ #include "afsk_demod.h"
+@@ -188,2 +189,8 @@
+     auto& ssid_manager = SsidManager::GetInstance();
++    // Keep on-device settings and explicit pairing in control after setup.
++    if (ssid_manager.GetSsidList().empty()) {
++        for (const auto& profile : LIVE_WIFI_PROFILES) {
++            if (*profile.ssid) ssid_manager.AddSsid(profile.ssid, profile.password);
++        }
++    }
+     auto ssid_list = ssid_manager.GetSsidList();
