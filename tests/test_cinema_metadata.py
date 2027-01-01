@@ -49,6 +49,24 @@ class MetadataTests(unittest.TestCase):
         del row["provenance"]["synopsis"]
         self.assertIn("unavailable", film_context(row))
 
+    def test_optional_metadata_objects_reject_falsey_non_objects(self):
+        for field in ("archive", "provenance", "metadata"):
+            for invalid in (False, 0, "", [], ["invalid"]):
+                with self.subTest(field=field, invalid=invalid):
+                    row = self.record()
+                    target = row["provenance"] if field == "metadata" else row
+                    target[field] = invalid
+                    with self.assertRaisesRegex(
+                        ValueError, "Invalid source-film metadata"
+                    ):
+                        film_context(row)
+            for absent in (None, {}):
+                with self.subTest(field=field, absent=absent):
+                    row = self.record()
+                    target = row["provenance"] if field == "metadata" else row
+                    target[field] = absent
+                    self.assertIsInstance(film_context(row), str)
+
     def test_utf8_bounded_excerpt_and_no_hidden_nuls(self):
         row = self.record()
         for field in ("sourceTitle", "sourceYear"):

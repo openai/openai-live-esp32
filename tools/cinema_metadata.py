@@ -3,14 +3,18 @@
 import re
 
 
+def _optional_object(value):
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError("Invalid source-film metadata")
+    return value
+
+
 def film_context(record):
-    rights = record.get("provenance") or {}
-    archive = record.get("archive") or {}
-    if not isinstance(rights, dict) or not isinstance(archive, dict):
-        raise ValueError("Invalid source-film metadata")
-    metadata = rights.get("metadata") or {}
-    if not isinstance(metadata, dict):
-        raise ValueError("Invalid source-film metadata")
+    rights = _optional_object(record.get("provenance"))
+    archive = _optional_object(record.get("archive"))
+    metadata = _optional_object(rights.get("metadata"))
     fields = (
         ("Film", archive.get("sourceTitle")),
         ("Year", archive.get("sourceYear")),
