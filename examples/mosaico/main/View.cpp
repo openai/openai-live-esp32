@@ -1,6 +1,7 @@
 #include "Board.hpp"
 #include "CaptionText.hpp"
 #include "CaptionFont.hpp"
+#include "SessionButton.hpp"
 #include "TranscriptPage.hpp"
 #include "UsageSummary.hpp"
 #include "bsp/esp_mosaico.h"
@@ -77,13 +78,18 @@ lv_obj_t *label(lv_obj_t *parent, int x, int y, int w, uint32_t color) {
 bool glyph(uint32_t codepoint) {
   return live_caption_view::has_glyph(caption_font, codepoint);
 }
-void press(lv_event_t *) {
-  ESP_LOGI("MosaicoView", "Touch Start/Stop pressed");
+live_input::TouchControl control;
+void press(lv_event_t *event) {
   live_esp32_status_t state{};
   live_esp32_status(&state);
-  if (state.busy)
+  const auto selected = live_input::handle_button(
+      control, event, live_input::action(state.busy, wifi_ready()));
+  if (selected == live_input::Action::None)
+    return;
+  ESP_LOGI("MosaicoView", "Touch Start/Stop pressed");
+  if (selected == live_input::Action::Stop)
     live_esp32_stop();
-  else if (wifi_ready())
+  else
     live_esp32_start();
 }
 void render_captions() {
@@ -188,7 +194,7 @@ void view_init() {
   lv_obj_set_style_shadow_width(button, 0, 0);
   lv_obj_set_style_border_width(button, 1, 0);
   lv_obj_set_ext_click_area(button, 10);
-  lv_obj_add_event_cb(button, press, LV_EVENT_CLICKED, nullptr);
+  live_input::bind_button(button, press);
   button_text = label(button, 0, 0, LV_SIZE_CONTENT, profile->start);
   lv_obj_center(button_text);
   photo_label = label(screen, 185, 358, 110, profile->assistant);
@@ -252,7 +258,9 @@ void view_update() {
     lv_obj_center(button_text);
   }
   show(welcome, !transcripts && !final);
-  const char *status = wifi_ready() ? state.status : "Connecting Wi-Fi...";
+  const bool online = wifi_ready();
+  control.display(live_input::action(state.busy, online));
+  const char *status = online ? state.status : "Connecting Wi-Fi...";
   show(status_label,
        !transcripts && !final && strcmp(status, "Ready - tap Start") != 0);
   show(captions, transcripts && !shown_photo);
@@ -268,10 +276,10 @@ void view_update() {
       text(values[i], value);
     }
   }
-  const uint32_t color = state.active   ? profile->stop
-                         : state.busy   ? profile->assistant
-                         : wifi_ready() ? profile->start
-                                        : 0x82949B;
+  const uint32_t color = state.active ? profile->stop
+                         : state.busy ? profile->assistant
+                         : online     ? profile->start
+                                      : 0x82949B;
   const char *caption = state.busy ? "Stop" : "Start";
   if (strcmp(lv_label_get_text(button_text), caption)) {
     text(button_text, caption);
@@ -288,7 +296,7 @@ void view_update() {
         lv_color_mix(lv_color_hex(color), lv_color_black(), profile->border),
         0);
   }
-  if (wifi_ready() || state.busy)
+  if (online || state.busy)
     lv_obj_remove_state(button, LV_STATE_DISABLED);
   else
     lv_obj_add_state(button, LV_STATE_DISABLED);

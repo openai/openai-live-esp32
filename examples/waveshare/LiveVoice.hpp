@@ -1,4 +1,5 @@
 #pragma once
+#include "../common/SessionInput.hpp"
 #include "TranscriptPage.hpp"
 #include "UsageSummary.hpp"
 #include "live_transcript.h"
@@ -49,6 +50,7 @@ private:
   bool control_large_ = false;
   lv_obj_t *control_ = nullptr, *control_text_ = nullptr,
            *control_dot_ = nullptr;
+  live_input::TouchControl input_;
   int control_mode_ = -1;
   lv_timer_t *timer_ = nullptr;
 };

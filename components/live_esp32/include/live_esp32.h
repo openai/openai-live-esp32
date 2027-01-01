@@ -109,7 +109,11 @@ typedef enum {
   LIVE_STARTUP_STAGE_COUNT
 } live_startup_stage_t;
 typedef struct {
-  bool busy, active, muted, finalized;
+  bool busy, active;
+  /* Latest local mute request, visible while connecting and before the
+   * controller sends the corresponding command. Safe to use for toggles. */
+  bool muted;
+  bool finalized;
   bool preconnect_ready, preconnect_pending, https_preconnected;
   bool instant_ready, instant_used, video_active;
   uint32_t video_frames_sent, video_frames_skipped, video_errors;
@@ -170,13 +174,18 @@ esp_err_t live_esp32_peer_test(void);
  * tests log timing only. Never emits image bytes during voice playback. */
 esp_err_t live_esp32_photo_test(void);
 void live_esp32_stop(void);
+/* Each accepted start begins unmuted. A mute after that call applies to the
+ * whole session, including while it is still connecting. */
 void live_esp32_mute(bool muted);
 /* Opt-in idle preparation. By default this only warms TLS. With
  * instant_connect, sends an authenticated connection offer including session
  * configuration, without activating ICE. Disable when leaving the voice UI.
  * Call network_changed on each IP acquisition/change and loss, even if a rapid
  * reconnect returns to the same IP. Both calls are nonblocking and may precede
- * init. Start remains usable while warmup is pending or unavailable. */
+ * init. Start remains usable while warmup is pending or unavailable. Ordinary
+ * TLS warmup stops after five minutes without a session, a network change or
+ * another live_esp32_preconnect(true) call. This limit does not apply to
+ * Instant Connect tickets. */
 void live_esp32_preconnect(bool enabled);
 void live_esp32_network_changed(bool available);
 void live_esp32_status(live_esp32_status_t *status);

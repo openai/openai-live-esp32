@@ -182,6 +182,12 @@ uses 240 ms. See each device guide for its validation status.
 | ESP-Mosaico (ESP32-S31) | Microphone/speaker, 480 × 480 AMOLED, camera and interaction modules, IMU and haptics | Touch/AI/left-button Start/Stop; right-button mute; voice-directed camera, sensors, lights and infrared | [Mosaico guide](examples/mosaico/README.md) |
 | Sonatino 3.1.x | External CTIA headset with mic; no display | BOOT release starts while idle; RESET reboots; USB `live stop` closes gracefully | [Sonatino guide](examples/sonatino/README.md) |
 
+A touchscreen tap must begin and end on the same available action. If a call
+ends while you hold **Stop**, release and tap **Start** again to reconnect.
+For USB commands, configure your terminal to send **LF** or **CRLF**. The
+examples discard entire lines with embedded carriage returns, NULs or excess
+bytes. A bare carriage return does not submit a command.
+
 Sonatino requires its external antenna. Its BOOT button shares the audio clock
 pin: **do not press BOOT during a call or audio test**. Firmware and pin mappings
 are specific to each named board; do not flash one example onto another device.

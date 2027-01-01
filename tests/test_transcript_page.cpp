@@ -1,6 +1,7 @@
 #include "TranscriptPage.hpp"
 #include "transcript.hpp"
 #include <cassert>
+#include <climits>
 #include <string>
 
 // Four Unicode codepoints per line, or an explicit newline. Real display code
@@ -104,4 +105,36 @@ int main() {
   page.update(source, 34, 10, 2, 3, next_line);
   assert(page.count == 1 && std::string(page.blocks[0].text) == "reply");
   assert(page.blocks[0].speaker == LIVE_SPEAKER_ASSISTANT);
+
+  // Zero, exact capacity and an exaggerated count must all preserve the
+  // cursor for the final valid block. Replaying a snapshot adds no text.
+  live_captions::clear(source);
+  constexpr int full_height = LIVE_TRANSCRIPT_BLOCKS * 10;
+  update(full_height);
+  assert(page.count == 0);
+  for (unsigned i = 0; i < LIVE_TRANSCRIPT_BLOCKS; ++i)
+    live_captions::append(source, LIVE_SPEAKER_USER, "a", i * 3000, i * 3000);
+  assert(source.count == LIVE_TRANSCRIPT_BLOCKS);
+  update(full_height);
+  assert(page.count == LIVE_TRANSCRIPT_BLOCKS);
+  auto &tail = source.blocks[LIVE_TRANSCRIPT_BLOCKS - 1];
+  source.count = UINT_MAX;
+  std::strcpy(tail.text, "ab");
+  update(full_height);
+  update(full_height);
+  assert(page.count == LIVE_TRANSCRIPT_BLOCKS);
+  assert(std::string(page.blocks[page.count - 1].text) == "ab");
+
+  // A malformed final block must not consume a valid earlier delta.
+  std::strcpy(source.blocks[0].text, "ac");
+  std::memset(tail.text, 'x', sizeof(tail.text));
+  const auto clears = page.clears;
+  update(full_height);
+  assert(page.clears == clears && page.count == LIVE_TRANSCRIPT_BLOCKS);
+  source.count = LIVE_TRANSCRIPT_BLOCKS;
+  std::strcpy(tail.text, "abd");
+  update(full_height);
+  assert(page.count == 2);
+  assert(std::string(page.blocks[0].text) == "c");
+  assert(std::string(page.blocks[1].text) == "d");
 }

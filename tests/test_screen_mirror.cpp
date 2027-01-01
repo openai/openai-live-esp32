@@ -12,6 +12,20 @@ int main() {
     pixels[i] = i;
   assert(rle(pixels, sizeof(pixels), packed, sizeof(packed)) == 0);
   assert(rle(pixels, sizeof(pixels), packed, 0) == 0);
+  // An incomplete RGB565 pixel invalidates the entire stripe. Do not emit
+  // even a partial run, including when the low byte matches the previous run.
+  const uint8_t odd[5] = {0x11, 0x22, 0x11, 0x22, 0x11};
+  std::memset(packed, 0xa5, sizeof(packed));
+  for (size_t size = 0; size <= sizeof(odd); ++size) {
+    assert(rle(odd, size, packed, sizeof(packed)) == 0);
+    for (uint8_t b : packed)
+      assert(b == 0xa5);
+  }
+  const uint8_t run[] = {1, 2, 1, 2, 1, 2};
+  assert(rle(run, sizeof(run), packed, 3) == 0);
+  assert(rle(run, sizeof(run), packed, 4) == 4);
+  const uint8_t expected_run[] = {3, 0, 1, 2};
+  assert(!std::memcmp(packed, expected_run, 4) && packed[4] == 0xa5);
   const uint8_t golden[] = {0x11, 0, 0x22, 0x33, 0};
   const uint8_t expected[] = {2, 0x11, 3, 0x22, 0x33, 1};
   uint8_t encoded[1100]{};

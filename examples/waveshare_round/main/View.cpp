@@ -1,10 +1,12 @@
 #include "Board.hpp"
-#include "CaptionText.hpp"
 #include "CaptionFont.hpp"
+#include "CaptionText.hpp"
+#include "SessionButton.hpp"
 #include "TranscriptPage.hpp"
 #include "UsageSummary.hpp"
 #include "bsp/esp32_s3_touch_amoled_1_75.h"
 #include "bsp/touch.h"
+#include "esp_log.h"
 #include "src/misc/lv_text_private.h"
 #include <algorithm>
 #include <cstdio>
@@ -59,13 +61,17 @@ lv_obj_t *label(lv_obj_t *parent, int x, int y, int w, uint32_t color) {
 bool glyph(uint32_t codepoint) {
   return live_caption_view::has_glyph(caption_font, codepoint);
 }
-void press(lv_event_t *) {
+live_input::TouchControl control;
+void press(lv_event_t *event) {
   live_esp32_status_t state{};
   live_esp32_status(&state);
-  if (state.busy)
+  const auto selected = live_input::handle_button(
+      control, event, live_input::action(state.busy, wifi_ready()));
+  if (selected == live_input::Action::Stop)
     live_esp32_stop();
-  else if (wifi_ready())
-    live_esp32_start();
+  else if (selected == live_input::Action::Start &&
+           live_esp32_start() == ESP_OK)
+    ESP_LOGI("RoundLive", "Start accepted via touch");
 }
 void render_captions() {
   live_esp32_transcripts(&snapshot);
@@ -214,7 +220,7 @@ void view_init() {
   lv_obj_set_style_shadow_width(button, 0, 0);
   lv_obj_set_style_border_width(button, 1, 0);
   lv_obj_set_ext_click_area(button, 16);
-  lv_obj_add_event_cb(button, press, LV_EVENT_CLICKED, nullptr);
+  live_input::bind_button(button, press);
   button_text = label(button, 0, 0, LV_SIZE_CONTENT, 0x8CDBAD);
   lv_obj_center(button_text);
   show(captions, false);
@@ -229,6 +235,8 @@ void view_init() {
 static void update_view() {
   live_esp32_status_t state{};
   live_esp32_status(&state);
+  const bool online = wifi_ready();
+  control.display(live_input::action(state.busy, online));
   const bool transcripts = state.active;
   const bool final = !state.busy && state.usage.started;
   const bool large_start = !transcripts && !final && !state.busy;
@@ -240,7 +248,7 @@ static void update_view() {
     control_large = large_start;
   }
   show(welcome, !transcripts && !final);
-  const char *status = wifi_ready() ? state.status : "Connecting Wi-Fi...";
+  const char *status = online ? state.status : "Connecting Wi-Fi...";
   show(status_label, !transcripts && !final &&
                          strcmp(status, "Ready - tap Start") != 0);
   show(captions, transcripts);
@@ -256,10 +264,10 @@ static void update_view() {
       text(values[i], value);
     }
   }
-  const uint32_t color = state.active   ? 0xE89CA0
-                         : state.busy   ? 0xE5C78F
-                         : wifi_ready() ? 0x8CDBAD
-                                        : 0x82949B;
+  const uint32_t color = state.active ? 0xE89CA0
+                         : state.busy ? 0xE5C78F
+                         : online     ? 0x8CDBAD
+                                      : 0x82949B;
   text(button_text, state.busy ? "Stop" : "Start");
   lv_obj_center(button_text);
   lv_obj_set_style_text_color(button_text, lv_color_hex(color), 0);
@@ -267,7 +275,7 @@ static void update_view() {
       button, lv_color_mix(lv_color_hex(color), lv_color_black(), 32), 0);
   lv_obj_set_style_border_color(
       button, lv_color_mix(lv_color_hex(color), lv_color_black(), 64), 0);
-  if (wifi_ready() || state.busy)
+  if (online || state.busy)
     lv_obj_remove_state(button, LV_STATE_DISABLED);
   else
     lv_obj_add_state(button, LV_STATE_DISABLED);

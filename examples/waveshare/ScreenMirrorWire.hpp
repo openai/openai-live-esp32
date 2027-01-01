@@ -22,6 +22,8 @@ inline void put32(uint8_t *p, uint32_t v) {
 // Return zero when raw pixels would be smaller; output never exceeds capacity.
 inline size_t rle(const uint8_t *pixels, size_t size, uint8_t *out,
                   size_t capacity) {
+  if (size & 1)
+    return 0;
   size_t used = 0;
   for (size_t i = 0; i < size;) {
     size_t count = 1;

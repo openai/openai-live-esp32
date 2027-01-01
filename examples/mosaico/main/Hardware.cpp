@@ -81,21 +81,29 @@ esp_err_t sensors(char *out, size_t capacity) {
   cJSON_Delete(obj);
   return ok ? ESP_OK : ESP_ERR_NO_MEM;
 }
-void ai_press(void *, void *) {
+void apply_button(live_input::Action selected) {
+  if (selected == live_input::Action::Stop)
+    live_esp32_stop();
+  else if (selected == live_input::Action::Start)
+    live_esp32_start();
+}
+
+// Both callbacks run on the button driver's task. SINGLE_CLICK can arrive
+// after the session has already closed.
+live_input::PressIntent ai_intent;
+live_input::Action current_action() {
+  live_esp32_status_t state{};
+  live_esp32_status(&state);
+  return live_input::action(state.busy, wifi_ready());
+}
+void ai_down(void *, void *) { ai_intent.press(current_action()); }
+void ai_click(void *, void *) {
   ESP_LOGI("MosaicoHW", "AI button pressed");
-  toggle_session();
+  apply_button(ai_intent.click(current_action()));
 }
 } // namespace
 
 const char *tools_json() { return TOOLS; }
-void toggle_session() {
-  live_esp32_status_t state{};
-  live_esp32_status(&state);
-  if (state.busy)
-    live_esp32_stop();
-  else if (wifi_ready())
-    live_esp32_start();
-}
 void hardware_init() {
   lock = xSemaphoreCreateMutex();
   ESP_ERROR_CHECK(lock ? ESP_OK : ESP_ERR_NO_MEM);
@@ -113,10 +121,13 @@ void hardware_init() {
            imu, battery, magnetic, motor, esp_err_to_name(err));
   button_handle_t button[BSP_BUTTON_NUM]{};
   int count = 0;
-  if (bsp_iot_button_create(button, &count, BSP_BUTTON_NUM) == ESP_OK)
+  if (bsp_iot_button_create(button, &count, BSP_BUTTON_NUM) == ESP_OK) {
+    ESP_ERROR_CHECK(iot_button_register_cb(
+        button[BSP_BUTTON_AI], BUTTON_PRESS_DOWN, nullptr, ai_down, nullptr));
     ESP_ERROR_CHECK(iot_button_register_cb(button[BSP_BUTTON_AI],
                                            BUTTON_SINGLE_CLICK, nullptr,
-                                           ai_press, nullptr));
+                                           ai_click, nullptr));
+  }
 }
 void hardware_poll() {
   // Never wait behind a camera or a long tool. No PIR/light event opens the
@@ -128,9 +139,11 @@ void hardware_poll() {
   const auto now = esp_timer_get_time();
   if (mosaico_interact_read_inputs(interaction, &inputs) == ESP_OK) {
     const auto now = esp_timer_get_time();
-    if (left_button.update(inputs.left_pressed, now)) {
+    const auto selected = left_button.update_session(
+        inputs.left_pressed, now, live_input::action(state.busy, wifi_ready()));
+    if (selected != live_input::Action::None) {
       ESP_LOGI("MosaicoHW", "Interaction left pressed");
-      toggle_session();
+      apply_button(selected);
     }
     if (right_button.update(inputs.right_pressed, now) && state.busy) {
       ESP_LOGI("MosaicoHW", "Interaction right pressed");

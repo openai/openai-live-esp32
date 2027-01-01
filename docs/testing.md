@@ -84,9 +84,17 @@ press-and-release. **Never press BOOT during a call or local audio test:** the
 switch shares GPIO0 with the active audio clock. `live diagnostics` reports
 whether GPIO0 is an idle input or an active clock output.
 
-The [standalone-board CI workflow](../.github/workflows/m5stack.yml) builds
-M5Stack and Sonatino with ESP-IDF 5.5.6 and synthetic credentials, verifies their
-dependency-lock versions/hashes, and runs the host CTest and Python suites.
+The [host workflow](../.github/workflows/host.yml) runs the native and Python
+suites once each, in parallel, on every pull request and push to `main`. The
+native job uses ASan and UBSan and pins cJSON to the
+[ESP-IDF v5.5.6 submodule](https://github.com/espressif/esp-idf/tree/v5.5.6/components/json).
+When updating ESP-IDF, keep that pin in sync. The Python job runs the full suite,
+including the Cinema tests, in an isolated environment.
+
+The [standalone-board workflow](../.github/workflows/m5stack.yml) builds
+M5Stack, StackChan, StackChan Cinema, Sonatino and round Waveshare firmware
+for matching paths. It uses ESP-IDF 5.5.6 and synthetic credentials and checks
+dependency versions, hashes, sources and the dependency graph.
 CI does not flash hardware or make Live calls. Board-specific hardware results
 and limitations are in each example's README; the historical measurements
 below apply to Waveshare.

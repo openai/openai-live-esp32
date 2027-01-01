@@ -1,6 +1,7 @@
 #include "instant_connect.hpp"
 #include "preconnect.hpp"
 #include <cassert>
+#include <initializer_list>
 
 struct FakeTls {
   bool allocated = false, alive = true, allocate_ok = true;
@@ -29,7 +30,84 @@ struct FakeTls {
 using Cache = live_https::Preconnect<FakeTls>;
 using State = Cache::State;
 
+// Poll an idle device like the controller does, with a 500 ms handshake.
+static int warmups(Cache &cache, int64_t from, int64_t to) {
+  const int before = cache.transport.begins;
+  for (int64_t now = from; now < to;) {
+    cache.transport.progress =
+        cache.state == State::Connecting && now - cache.started_at >= 500;
+    cache.idle(now, 1, true);
+    now += cache.state == State::Connecting ? 20 : 250;
+  }
+  return cache.transport.begins - before;
+}
+
+static void idle_deadline() {
+  constexpr int64_t limit = Cache::IDLE_LIMIT_MS;
+  constexpr int64_t minute = 60000;
+  for (int minutes : {4, 6, 30}) {
+    Cache cache;
+    const int64_t now = minutes * minute;
+    warmups(cache, 0, now);
+    cache.validate(now, 1, true);
+    // No cached transport means Start can use its normal HTTPS path.
+    assert(cache.take() == (minutes == 4 ? 1 : 0));
+    assert(!cache.transport.allocated);
+    cache.touch(now); // Session completion or explicit re-enable.
+    cache.idle(now, 1, true);
+    assert(cache.transport.allocated);
+  }
+
+  for (int progress : {0, 1}) {
+    Cache cache;
+    cache.transport.progress = 1;
+    cache.idle(0, 1, true);
+    cache.transport.progress = progress;
+    cache.idle(limit - 1, 1, true);
+    assert(cache.state == (progress ? State::Ready : State::Connecting));
+    cache.idle(limit, 1, true);
+    assert(cache.state == State::Empty && !cache.transport.allocated);
+    assert(cache.transport.closes == 2 && cache.transport.begins == 2);
+    cache.idle(limit + Cache::TIMEOUT_MS, 1, true);
+    assert(cache.transport.begins == 2);
+    cache.idle(limit + Cache::TIMEOUT_MS + 1, 3, true); // New network.
+    assert(cache.transport.begins == 3 && cache.transport.allocated);
+  }
+
+  // Start joined the pending handshake before the deadline. Completing it
+  // must not open a second connection or throw away the usable transport.
+  Cache joining;
+  joining.transport.progress = 1;
+  joining.idle(0, 1, true);
+  joining.transport.progress = 0;
+  joining.idle(limit - 1, 1, true);
+  joining.validate(limit - 1, 1, true);
+  joining.transport.progress = 1;
+  joining.advance(limit + 1);
+  joining.validate(limit + 1, 1, true);
+  assert(joining.take() == 1 && joining.transport.begins == 2);
+
+  // Failed attempts and their backoff must not prolong the idle window.
+  Cache failing;
+  failing.transport.allocate_ok = false;
+  failing.idle(0, 1, true);
+  failing.idle(limit - 1, 1, true);
+  failing.idle(limit + Cache::RETRY_MS, 1, true);
+  assert(failing.transport.begins == 2);
+}
+
 int main() {
+  idle_deadline();
+  // An unattended device keeps a socket warm, then stops opening new ones.
+  constexpr int64_t hour = 60 * 60 * 1000;
+  Cache unattended;
+  const int first = warmups(unattended, 0, Cache::IDLE_LIMIT_MS);
+  assert(first > 1);
+  assert(warmups(unattended, Cache::IDLE_LIMIT_MS + 20, hour) == 0);
+  assert(unattended.state == State::Empty);
+  unattended.touch(hour); // A session ended, or the application re-enabled it.
+  assert(warmups(unattended, hour, 2 * hour) == first);
+
   live_https::Ticket ticket;
   assert(!ticket.usable(1, 123, 0));
   ticket.set(1, 4000, 100);

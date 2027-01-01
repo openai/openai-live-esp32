@@ -85,23 +85,46 @@ static void test_video_sampler() {
   VideoSampler<side, side> resumed;
   assert(resumed.sample(image.data(), 10000001));
 }
-int main() {
-  assert(playout_underruns(live_audio::Prebuffer::DELAY_MS) > 0);
-  assert(playout_underruns(VOICE_PLAYOUT_MS) == 0);
-  test_video_sampler();
+static void test_power_key() {
+  using live_input::Action;
   PowerKey key;
   unsigned ack = 0;
   auto clear = [&](uint8_t bits) {
     ack = bits;
     return true;
   };
-  assert(!key.consume(0x80, 0, clear) && !ack);
-  assert(!key.consume(0x04, 0, clear) && ack == 4);
-  assert(!key.consume(0x0c, 0, clear) && ack == 12);
-  assert(!key.consume(0x08, 0, [](uint8_t) { return false; }));
-  assert(key.consume(0x88, 0, clear) && ack == 8);
-  assert(!key.consume(0x08, 200000, clear));
-  assert(key.consume(0x08, 300000, clear));
+  constexpr auto start = Action::Start, stop = Action::Stop,
+                 none = Action::None;
+  assert(key.consume(0x80, 0, stop, clear) == none && !ack);
+  assert(key.consume(0x02, 50000, stop, clear) == none && ack == 2);
+  // Session closed while held, or during a fast press between samples.
+  assert(key.consume(0x08, 100000, start, clear) == none && ack == 8);
+  assert(key.consume(0, 200000, stop, clear) == none);
+  assert(key.consume(0x0a, 250000, start, clear) == none);
+  assert(key.consume(0x08, 300000, start, clear) == none); // No down edge.
+  assert(key.consume(0x8a, 650000, start, clear) == start && ack == 10);
+  assert(key.consume(0x0a, 850000, start, clear) == none); // Debounced.
+  assert(key.consume(0, 900000, stop, clear) == none);
+  assert(key.consume(0x02, 950000, stop, clear) == none);
+  assert(key.consume(0x08, 1050000, stop, clear) == stop);
+  assert(key.consume(0x02, 1400000, stop, clear) == none);
+  assert(key.consume(0x04, 2400000, stop, clear) == none && ack == 4);
+  assert(key.consume(0x0e, 2800000, stop, clear) == none && ack == 14);
+  assert(key.consume(0, 3000000, start, clear) == none);
+  assert(key.consume(0x0a, 3200000, start, [](uint8_t) { return false; }) ==
+         none);
+  assert(key.consume(0x0a, 3300000, start, clear) == none); // Retried ACK.
+  assert(key.consume(0x02, 3400000, start, clear) == none);
+  key.invalidate(); // I2C read failed during a hold.
+  assert(key.consume(0x08, 3800000, start, clear) == none);
+  assert(key.consume(0x0a, 4200000, start, clear) == start);
+}
+
+int main() {
+  assert(playout_underruns(live_audio::Prebuffer::DELAY_MS) > 0);
+  assert(playout_underruns(VOICE_PLAYOUT_MS) == 0);
+  test_video_sampler();
+  test_power_key();
   uint8_t pixels[8] = {0, 0, 255, 255, 255, 255, 0, 0}, yuv[6]{};
   to_i420(pixels, yuv, 2, 2);
   assert(yuv[0] == 16 && yuv[1] == 235 && yuv[4] == 128 && yuv[5] == 128);

@@ -4,8 +4,10 @@
 #include "instant_connect.hpp"
 #include "playout.hpp"
 #include "preconnect.hpp"
+#include "session_control.hpp"
 #include "startup_greeting.hpp"
 #include "transcript.hpp"
+#include "transcript_event.hpp"
 #include "usage.hpp"
 #include <ctime>
 
@@ -35,6 +37,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "live.h"
+#include "live_cjson.h"
 #include "peer.h"
 #include "peer_connection.h"
 
@@ -60,14 +63,15 @@ std::atomic<bool> test_jitter{false}, playout_buffer_enabled{true};
 std::atomic<bool> test_burst{false};
 std::atomic<bool> test_peer{false};
 std::atomic<bool> request_pending{false}, preconnect_enabled{false};
+std::atomic<bool> preconnect_touched{false};
 // Availability and generation share one atomic so a rapid disconnect/reconnect
 // cannot make a socket from the previous network look current.
 std::atomic<uint32_t> network_generation{0};
 live_https::Preconnect<live_https::TlsTransport> preconnection;
 using PreconnectState = decltype(preconnection)::State;
 std::atomic<bool> preconnect_ready{false}, preconnect_pending{false};
-std::atomic<bool> initialized{false}, starting{false}, stop{false},
-    muted{false};
+std::atomic<bool> initialized{false}, stop{false};
+live_voice::SessionControl controls;
 std::atomic<bool> audio_running{false}, capture_done{true}, playback_done{true};
 std::atomic<bool> connected{false}, failed{false};
 TaskHandle_t controller = nullptr;
@@ -176,7 +180,8 @@ void photo_worker(void *) {
     if (photo_phase.load() == PhotoPhase::video_queued) {
       video.result = ESP_ERR_INVALID_STATE;
       video.length = 0;
-      if (!stop && !failed && !muted && video.scheduled == video.epoch.load()) {
+      if (!stop && !failed && !controls.muted() &&
+          video.scheduled == video.epoch.load()) {
         // Reuse one output buffer for the entire awake interval, including
         // samples that ultimately need no transmission.
         if (!video.frame)
@@ -273,7 +278,7 @@ void publish_photo_job() {
 void service_video(bool awake) {
   if (!config.capture_video)
     return;
-  const bool enabled = awake && !stop && !failed && !muted;
+  const bool enabled = awake && !stop && !failed && !controls.muted();
   if (enabled != video.active) {
     video.active = enabled;
     ++video.epoch;
@@ -372,7 +377,7 @@ void service_photos() {
     free(job.output);
     job.output = nullptr;
     if (job.owns_start)
-      starting = false;
+      controls.finish();
     photo_phase = PhotoPhase::idle;
   }
   if (!session || stop || failed || live_session_state(session) != LIVE_ACTIVE)
@@ -467,6 +472,8 @@ void inference_status() {
   portENTER_CRITICAL(&status_lock);
   status.active = true;
   status.standby = standby;
+  // The controller's message describes the last successful send. The public
+  // status snapshot independently exposes the latest local request.
   const bool mic_muted = status.muted;
   portEXIT_CRITICAL(&status_lock);
   message(mic_muted ? "Microphone muted"
@@ -474,11 +481,26 @@ void inference_status() {
                     : "Listening - speak naturally");
 }
 
-void event(void *, const char *type, const char *json, size_t length) {
+void publish_transcript(live_speaker_t speaker, const char *text,
+                        uint32_t start_ms, uint32_t end_ms) {
+  live_transcript_t captions;
+  portENTER_CRITICAL(&status_lock);
+  captions = transcripts;
+  portEXIT_CRITICAL(&status_lock);
+  live_captions::append(captions, speaker, text, start_ms, end_ms);
+  portENTER_CRITICAL(&status_lock);
+  transcripts = captions;
+  status.transcript_revision = captions.revision;
+  const bool woke = status.standby && !live_session_in_standby(session);
+  portEXIT_CRITICAL(&status_lock);
+  if (woke && live_session_state(session) == LIVE_ACTIVE && !stop)
+    inference_status();
+}
+
+void event(void *, const char *type, const char *json, size_t length,
+           const cJSON *root) {
   if (!strcmp(type, "session.started")) {
-    cJSON *root = cJSON_ParseWithLength(json, length);
     publish_usage(type, root);
-    cJSON_Delete(root);
     portENTER_CRITICAL(&status_lock);
     snprintf(status.session_id, sizeof(status.session_id), "%s",
              live_session_id(session));
@@ -494,15 +516,12 @@ void event(void *, const char *type, const char *json, size_t length) {
       inference_status();
   } else if (!strcmp(type, "session.closed") ||
              !strcmp(type, "session.usage.updated")) {
-    cJSON *root = cJSON_ParseWithLength(json, length);
     publish_usage(type, root);
-    cJSON_Delete(root);
     if (!strcmp(type, "session.closed"))
       message("Session ended");
   } else if (!strcmp(type, "session.delegation.created") &&
              !tools_json.empty()) {
     const auto previous_generation = photo_batch ? photo_batch->generation : 0;
-    cJSON *root = cJSON_ParseWithLength(json, length);
     const auto *delegation =
         cJSON_GetObjectItemCaseSensitive(root, "delegation");
     const auto *id = cJSON_GetObjectItemCaseSensitive(delegation, "id");
@@ -510,15 +529,13 @@ void event(void *, const char *type, const char *json, size_t length) {
       error("Invalid camera delegation identifier");
     if (photo_batch && photo_batch->generation != previous_generation)
       ++tool_epoch;
-    cJSON_Delete(root);
   } else if (!strcmp(type, "error")) {
-    // Server error envelopes contain no API key; keep diagnostics bounded.
+    // Error payloads may contain sensitive details. Bound the diagnostic.
     ESP_LOGE(TAG, "Live error: %.*s",
              static_cast<int>(std::min(length, size_t(1500))), json);
     error("Live API error - see USB log");
   } else if (!strcmp(type, "response.event")) {
     const auto previous_generation = photo_batch ? photo_batch->generation : 0;
-    cJSON *root = cJSON_ParseWithLength(json, length);
     publish_usage(type, root);
     const cJSON *nested = cJSON_GetObjectItemCaseSensitive(root, "event");
     auto text = [](const cJSON *object, const char *name) {
@@ -580,38 +597,9 @@ void event(void *, const char *type, const char *json, size_t length) {
         ESP_LOGE(TAG, "Responses error: %.*s",
                  static_cast<int>(std::min(length, size_t(1500))), json);
     }
-    cJSON_Delete(root);
   } else if (!strcmp(type, "session.input_transcript.delta") ||
              !strcmp(type, "session.output_transcript.delta")) {
-    cJSON *root = cJSON_ParseWithLength(json, length);
-    cJSON *delta = cJSON_GetObjectItemCaseSensitive(root, "delta");
-    if (cJSON_IsString(delta)) {
-      auto time_ms = [root](const char *name) -> uint32_t {
-        const auto *value = cJSON_GetObjectItemCaseSensitive(root, name);
-        return cJSON_IsNumber(value) && value->valuedouble >= 0 &&
-                       value->valuedouble <= UINT32_MAX
-                   ? static_cast<uint32_t>(value->valuedouble)
-                   : 0;
-      };
-      const auto speaker = !strcmp(type, "session.input_transcript.delta")
-                               ? LIVE_SPEAKER_USER
-                               : LIVE_SPEAKER_ASSISTANT;
-      live_transcript_t captions;
-      portENTER_CRITICAL(&status_lock);
-      captions = transcripts;
-      portEXIT_CRITICAL(&status_lock);
-      live_captions::append(captions, speaker, delta->valuestring,
-                            time_ms("start_ms"), time_ms("end_ms"));
-      portENTER_CRITICAL(&status_lock);
-      transcripts = captions;
-      status.transcript_revision = captions.revision;
-      const bool woke = status.standby && !live_session_in_standby(session);
-      portEXIT_CRITICAL(&status_lock);
-      if (woke && live_session_state(session) == LIVE_ACTIVE && !stop)
-        inference_status();
-      ESP_LOGI(TAG, "%s: %s", type, delta->valuestring);
-    }
-    cJSON_Delete(root);
+    live_captions::receive_delta(TAG, type, root, publish_transcript);
   } else {
     ESP_LOGI(TAG, "event: %s", type);
   }
@@ -651,8 +639,10 @@ void on_data(char *data, size_t size, void *, uint16_t sid) {
     stream_id = sid;
     mark_startup(LIVE_STARTUP_DATA_CHANNEL_OPEN);
   }
-  if (live_session_receive(session, data, size) != LIVE_OK)
-    error("Invalid Live event");
+  const auto result = live_session_receive_cjson(session, data, size, event);
+  if (result != LIVE_OK)
+    error(result == LIVE_LIMIT_EXCEEDED ? "Live event exceeds limits"
+                                        : "Invalid Live event");
 }
 void on_audio(uint8_t *data, size_t size, void *) {
   if (!audio_running || !size)
@@ -698,8 +688,7 @@ void capture(void *) {
     portENTER_CRITICAL(&status_lock);
     status.mic_peak = peak;
     portEXIT_CRITICAL(&status_lock);
-    if (muted)
-      memset(pcm, 0, sizeof(pcm));
+    controls.silence_if_muted(pcm);
     esp_audio_enc_in_frame_t in{};
     in.buffer = reinterpret_cast<uint8_t *>(pcm);
     in.len = sizeof(pcm);
@@ -1215,7 +1204,6 @@ bool prepare_transport(uint32_t network) {
   if (config.instructions)
     cfg.instructions = config.instructions;
   cfg.send = send_event;
-  cfg.on_event = event;
   if (live_session_create(&cfg, &session) != LIVE_OK) {
     error("Session allocation failed");
     return false;
@@ -1281,7 +1269,7 @@ void idle_instant() {
   discard_preparation();
   const uint32_t network = network_generation.load();
   const auto now = esp_timer_get_time();
-  if (!(network & 1u) || now < retry_instant_at || starting)
+  if (!(network & 1u) || now < retry_instant_at || controls.busy())
     return;
   preparing = true;
   instant_pending = true;
@@ -1308,7 +1296,6 @@ void run_session() {
            (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
            uxTaskGetNumberOfTasks());
   failed = false;
-  muted = false;
   connected = false;
   channel_open = false;
   first_audio_received = false;
@@ -1329,7 +1316,6 @@ void run_session() {
   status.usage = usage.snapshot;
   live_captions::clear(transcripts);
   status.transcript_revision = transcripts.revision;
-  status.busy = true;
   status.network_required = true;
   status.startup_available = true;
   std::fill_n(status.startup_ms, LIVE_STARTUP_STAGE_COUNT, UINT32_MAX);
@@ -1382,7 +1368,7 @@ void run_session() {
           ++status.control_cycle_over_20ms;
         portEXIT_CRITICAL(&status_lock);
       }
-      if (video.active && (stop || muted))
+      if (video.active && (stop || controls.muted()))
         service_video(false);
       if (peer_connection_loop(peer) < 0)
         failed = true;
@@ -1438,7 +1424,7 @@ void run_session() {
       if (greeting_result != LIVE_OK)
         ESP_LOGW(TAG, "Startup greeting send failed: %d; no automatic retry",
                  int(greeting_result));
-      const bool requested_mute = muted.load();
+      const bool requested_mute = controls.muted();
       if (!closing && state == LIVE_ACTIVE && requested_mute != applied_mute) {
         if (live_session_mute(session, requested_mute) == LIVE_OK) {
           applied_mute = requested_mute;
@@ -1574,10 +1560,9 @@ cleanup:
   portENTER_CRITICAL(&status_lock);
   status.active = false;
   status.standby = false;
-  status.busy = false;
   status.network_required = false;
   portEXIT_CRITICAL(&status_lock);
-  starting = false;
+  controls.finish();
   ESP_LOGI(TAG,
            "resources phase=after heap=%lu internal=%lu largest=%lu tasks=%u",
            (unsigned long)esp_get_free_heap_size(),
@@ -1601,7 +1586,6 @@ void audio_diagnostic() {
   status = {};
   live_captions::clear(transcripts);
   status.transcript_revision = transcripts.revision;
-  status.busy = true;
   portEXIT_CRITICAL(&status_lock);
   message("Audio check - playing test tone");
   if (config.audio_open(config.context) == ESP_OK && open_codecs()) {
@@ -1683,10 +1667,7 @@ void audio_diagnostic() {
            uxTaskGetStackHighWaterMark(nullptr));
   close_codecs();
   config.audio_close(config.context);
-  portENTER_CRITICAL(&status_lock);
-  status.busy = false;
-  portEXIT_CRITICAL(&status_lock);
-  starting = false;
+  controls.finish();
 }
 void jitter_diagnostic() {
   const bool burst = test_burst.load();
@@ -1694,7 +1675,6 @@ void jitter_diagnostic() {
   status = {};
   live_captions::clear(transcripts);
   status.transcript_revision = transcripts.revision;
-  status.busy = true;
   portEXIT_CRITICAL(&status_lock);
   failed = false;
   connected = false;
@@ -1779,10 +1759,7 @@ void jitter_diagnostic() {
   config.audio_close(config.context);
   message(ok ? "Receive-jitter test complete"
              : "Receive-jitter test stopped or failed");
-  portENTER_CRITICAL(&status_lock);
-  status.busy = false;
-  portEXIT_CRITICAL(&status_lock);
-  starting = false;
+  controls.finish();
 }
 void control(void *) {
   for (;;) {
@@ -1827,7 +1804,7 @@ void control(void *) {
         }
         message(ok ? "Peer lifecycle test passed"
                    : "Peer lifecycle test failed");
-        starting = false;
+        controls.finish();
       } else if (test_jitter) {
         preconnection.clear();
         publish_preconnect();
@@ -1836,8 +1813,10 @@ void control(void *) {
         preconnection.clear();
         publish_preconnect();
         audio_diagnostic();
-      } else
+      } else {
         run_session();
+        preconnection.touch(esp_timer_get_time() / 1000);
+      }
     } else {
       vTaskPrioritySet(nullptr, 2);
       if (config.instant_connect && preconnect_enabled) {
@@ -1848,7 +1827,10 @@ void control(void *) {
       if (instant_ready)
         discard_preparation();
       const auto previous = preconnection.state;
-      preconnection.idle(esp_timer_get_time() / 1000, network_generation.load(),
+      const auto now_ms = esp_timer_get_time() / 1000;
+      if (preconnect_touched.exchange(false))
+        preconnection.touch(now_ms);
+      preconnection.idle(now_ms, network_generation.load(),
                          preconnect_enabled.load() && !config.exchange_sdp);
       if (preconnection.state == PreconnectState::Ready &&
           previous != PreconnectState::Ready)
@@ -1951,8 +1933,7 @@ esp_err_t live_esp32_init(const live_esp32_config_t *cfg) {
   return ESP_OK;
 }
 esp_err_t live_esp32_start(void) {
-  bool expected = false;
-  if (!initialized || !starting.compare_exchange_strong(expected, true))
+  if (!initialized || !controls.try_start())
     return ESP_ERR_INVALID_STATE;
   stop = false;
   test_audio = false;
@@ -1964,8 +1945,7 @@ esp_err_t live_esp32_start(void) {
   return ESP_OK;
 }
 esp_err_t live_esp32_audio_test(void) {
-  bool expected = false;
-  if (!initialized || !starting.compare_exchange_strong(expected, true))
+  if (!initialized || !controls.try_diagnostic())
     return ESP_ERR_INVALID_STATE;
   stop = false;
   test_audio = true;
@@ -1976,8 +1956,7 @@ esp_err_t live_esp32_audio_test(void) {
   return ESP_OK;
 }
 esp_err_t live_esp32_peer_test(void) {
-  bool expected = false;
-  if (!initialized || !starting.compare_exchange_strong(expected, true))
+  if (!initialized || !controls.try_diagnostic())
     return ESP_ERR_INVALID_STATE;
   test_audio = false;
   test_jitter = false;
@@ -1987,8 +1966,7 @@ esp_err_t live_esp32_peer_test(void) {
   return ESP_OK;
 }
 static esp_err_t start_jitter_test(bool burst) {
-  bool expected = false;
-  if (!initialized || !starting.compare_exchange_strong(expected, true))
+  if (!initialized || !controls.try_diagnostic())
     return ESP_ERR_INVALID_STATE;
   stop = false;
   test_audio = false;
@@ -2015,7 +1993,7 @@ void live_esp32_stop(void) {
     xSemaphoreGive(control_wake);
 }
 void live_esp32_mute(bool value) {
-  muted = value;
+  controls.set_muted(value);
   if (initialized)
     xSemaphoreGive(control_wake);
 }
@@ -2024,8 +2002,10 @@ void live_esp32_preconnect(bool enabled) {
   // even when both requests arrive before the controller next runs.
   if (!enabled && preconnect_enabled.exchange(false))
     network_generation.fetch_add(2u);
-  else if (enabled)
+  else if (enabled) {
     preconnect_enabled = true;
+    preconnect_touched = true;
+  }
   if (initialized)
     xSemaphoreGive(control_wake);
 }
@@ -2042,11 +2022,12 @@ void live_esp32_status(live_esp32_status_t *out) {
     return;
   portENTER_CRITICAL(&status_lock);
   *out = status;
+  // Buttons need the latest local intent, even before the controller starts
+  // or sends the mute command. A delayed send must not undo a newer toggle.
+  controls.snapshot(out->busy, out->muted);
   out->transcript_has_text = transcripts.count != 0;
   out->transcript_speaker = transcripts.last_speaker;
   portEXIT_CRITICAL(&status_lock);
-  // Expose a queued start immediately, before the controller task runs.
-  out->busy = out->busy || starting.load();
   out->instant_ready = instant_ready.load();
   out->preconnect_ready = preconnect_ready.load() || out->instant_ready;
   out->preconnect_pending = preconnect_pending.load() || instant_pending.load();
@@ -2123,8 +2104,7 @@ esp_err_t live_esp32_photo_test(void) {
   photo_job = {};
   photo_job.diagnostic = true;
   snprintf(photo_job.call_id, sizeof(photo_job.call_id), "diagnostic");
-  bool idle = false;
-  photo_job.owns_start = starting.compare_exchange_strong(idle, true);
+  photo_job.owns_start = controls.try_diagnostic();
   publish_photo_job();
   return ESP_OK;
 }

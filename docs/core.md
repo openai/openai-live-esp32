@@ -105,7 +105,11 @@ one second, including during shutdown. Capture and playback run on separate
 tasks, exchanging bounded queues with the controller, which owns every peer/core
 call and sends queued microphone packets. No separate sender calls the transport.
 The adapter is a process-lifetime
-singleton; `start`, `stop`, and `mute` are nonblocking GUI-safe operations.
+singleton. Start, stop, and mute are nonblocking GUI-safe operations.
+Each accepted start begins unmuted. Once the adapter reports `busy`, you can
+mute while it connects. `live_esp32_status()` reports the local request in
+`muted` immediately, so a second toggle can undo the first before the controller
+sends a command. A rejected start leaves the current mute unchanged.
 
 Playback primes a bounded PCM reserve using actual decoded sample counts,
 then lets the speaker's blocking writes pace playback. Set `playout_buffer_ms`
@@ -144,7 +148,14 @@ With the default configuration, preconnection opens one verified TLS socket, wit
 or microphone audio. Start consumes it or completes the pending handshake;
 if unavailable, Start connects normally. A cached socket is invalidated on
 network changes, peer closure, or after 10 seconds. Failed warmups back off for
-five seconds. Cleanup runs on the controller task; DNS/TCP setup can take up to
+five seconds.
+
+After five idle minutes the controller releases any ready or pending warm
+socket on its next idle poll. The next Start may take longer because it opens a
+fresh connection. A session, a network change or another
+`live_esp32_preconnect(true)` call renews the warmup window. This limit
+does not apply to Instant Connect tickets or a handshake already claimed by Start.
+Cleanup runs on the controller task. DNS/TCP setup can take up to
 the underlying network timeout before a queued cancellation is processed.
 HTTP/TLS resources are released before audio starts. No session-creation POST
 is retried after its body begins sending.
@@ -231,7 +242,8 @@ not zero. Model names start from configuration and update from server events.
 
 | Item | SDK limit |
 | --- | --- |
-| Incoming JSON | 16 KiB, 32 nesting levels |
+| Incoming event | 64 KiB, 4,096 JSON values, 32 nesting levels |
+| Signaling and outgoing JSON | 16 KiB, 32 nesting levels |
 | SDP | 8 KiB |
 | Session ID and event type | 127 bytes |
 | Instructions | 4,096 bytes |
@@ -239,6 +251,16 @@ not zero. Model names start from configuration and update from server events.
 | Deduplicated backend responses | 128 per session |
 
 These are SDK limits, not API limits. Larger valid API events can exceed them.
+The value budget counts the root, containers and scalars once each. Object keys
+do not count. This bounds parser memory even for small, dense arrays. The core
+returns `LIVE_LIMIT_EXCEEDED` before allocating a tree for an over-budget event.
+The ESP32 adapter treats this as a session error.
+
+The adapter uses `live_session_receive_cjson` from `live_cjson.h` to read the
+validated tree during the callback. That tree is borrowed only for the call.
+`live_session_receive` keeps the original raw callback interface and releases
+the tree before dispatch, leaving room for applications that parse the bytes.
+
 Raw or decoded NUL bytes and ambiguous lifecycle fields are rejected. JSON
 parsing allocates on the control path; the audio path uses bounded buffers.
 

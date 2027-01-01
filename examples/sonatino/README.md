@@ -111,8 +111,9 @@ printf 'live start\n' >> "$LIVE_VOICE_PRIVATE_DIR/commands.txt"
 | `live wifi-next` | Try another saved network after the call ends |
 
 Headphone hardware gain starts at −6 dB, with digital amplitude at 20%. Raise
-it gradually if needed. USB logs include transcript deltas and session-end
-usage; `live transcripts` prints a complete snapshot of the retained captions.
+it gradually if needed. USB logs include session-end usage. `live transcripts`
+prints a complete snapshot of the retained captions. To log each transcript
+delta as it arrives, set `CONFIG_LIVE_ESP32_LOG_TRANSCRIPTS=y` in `menuconfig`.
 Logs can contain your speech and session identifiers; keep them private.
 
 ## Audio integration

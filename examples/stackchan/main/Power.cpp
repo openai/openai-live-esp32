@@ -28,16 +28,20 @@ bool power_init() {
     return false;
   uint8_t id = 0, enabled = 0;
   bool ok = read_reg(0x03, id) && id == 0x4a && read_reg(ENABLE, enabled) &&
-            write_reg(ENABLE, enabled | PowerKey::SHORT) &&
-            read_reg(ENABLE, enabled) && (enabled & PowerKey::SHORT) &&
-            write_reg(STATUS, PowerKey::SHORT | PowerKey::LONG);
+            write_reg(ENABLE, enabled | PowerKey::ENABLE) &&
+            read_reg(ENABLE, enabled) &&
+            (enabled & PowerKey::ENABLE) == PowerKey::ENABLE &&
+            write_reg(STATUS, PowerKey::MASK);
   ESP_LOGI("StackPower", "AXP2101 id=%02x short_press=%d", id, ok);
   return ok;
 }
-bool power_click() {
+live_input::Action power_action(live_input::Action current) {
   uint8_t status = 0;
-  return read_reg(STATUS, status) &&
-         key.consume(status, esp_timer_get_time(),
+  if (!read_reg(STATUS, status)) {
+    key.invalidate();
+    return live_input::Action::None;
+  }
+  return key.consume(status, esp_timer_get_time(), current,
                      [](uint8_t bits) { return write_reg(STATUS, bits); });
 }
 } // namespace stackchan

@@ -24,9 +24,22 @@ public:
       std::memset(seen_, 0, sizeof(seen_));
       generation_ = source.generation;
     }
-    for (unsigned i = 0; i < source.count; ++i) {
+    const unsigned source_count =
+        std::min(source.count, unsigned(LIVE_TRANSCRIPT_BLOCKS));
+    // Validate the entire snapshot before consuming any deltas. A missing
+    // terminator must not read into the next block or advance the cursor.
+    size_t lengths[LIVE_TRANSCRIPT_BLOCKS];
+    for (unsigned i = 0; i < source_count; ++i) {
+      const auto &text = source.blocks[i].text;
+      const auto *end =
+          static_cast<const char *>(std::memchr(text, 0, sizeof(text)));
+      if (!end)
+        return;
+      lengths[i] = size_t(end - text);
+    }
+    for (unsigned i = 0; i < source_count; ++i) {
       const auto &block = source.blocks[i];
-      const size_t length = std::strlen(block.text);
+      const size_t length = lengths[i];
       size_t used = 0;
       for (const auto &seen : seen_)
         if (seen.id == block.id)
@@ -52,8 +65,8 @@ public:
       fit(height, line_height, line_space, gap, next_line);
     }
     std::memset(seen_, 0, sizeof(seen_));
-    for (unsigned i = 0; i < source.count; ++i)
-      seen_[i] = {source.blocks[i].id, std::strlen(source.blocks[i].text)};
+    for (unsigned i = 0; i < source_count; ++i)
+      seen_[i] = {source.blocks[i].id, lengths[i]};
     fit(height, line_height, line_space, gap, next_line);
   }
 

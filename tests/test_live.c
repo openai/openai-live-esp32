@@ -1,6 +1,7 @@
 #include "test_live.h"
 #include "cJSON.h"
 #include "live.h"
+#include "live_cjson.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,12 +33,28 @@ typedef struct {
   char sent[2048];
   char event[512];
   char type[128];
+  size_t event_allocations;
+  size_t parsed_length;
 } fixture_t;
 
 /* Keep large work buffers off the microcontroller task stack. Tests serialize.
  */
-static char buffer[LIVE_MAX_JSON_BYTES + 1];
+static char buffer[LIVE_MAX_EVENT_BYTES + 1];
 static char sdp_buffer[LIVE_MAX_SDP_BYTES + 1];
+
+/* Live cJSON allocations while a test installs these hooks. */
+static size_t allocations, attempts, fail_at;
+static void *count_malloc(size_t size) {
+  if (++attempts == fail_at)
+    return NULL;
+  void *result = malloc(size);
+  allocations += result != NULL;
+  return result;
+}
+static void count_free(void *pointer) {
+  allocations -= pointer != NULL;
+  free(pointer);
+}
 
 #define CHECK(condition)                                                       \
   do {                                                                         \
@@ -66,6 +83,7 @@ static void on_event(void *context, const char *type, const char *json,
                      size_t length) {
   fixture_t *f = context;
   ++f->events;
+  f->event_allocations = allocations;
   snprintf(f->type, sizeof(f->type), "%s", type);
   size_t count = length < sizeof(f->event) - 1 ? length : sizeof(f->event) - 1;
   memcpy(f->event, json, count);
@@ -358,13 +376,165 @@ static int test_resource_bounds(void) {
   memset(buffer + offset + 31, ']', 31);
   buffer[offset + 62] = '}';
   CHECK(live_session_receive(f.session, buffer, offset + 63) == LIVE_OK);
-  memset(buffer + offset + 63, ' ', LIVE_MAX_JSON_BYTES - offset - 63);
-  CHECK(live_session_receive(f.session, buffer, LIVE_MAX_JSON_BYTES) ==
+  memset(buffer + offset + 63, ' ', LIVE_MAX_EVENT_BYTES - offset - 63);
+  CHECK(live_session_receive(f.session, buffer, LIVE_MAX_EVENT_BYTES) ==
         LIVE_OK);
 cleanup:
   live_session_destroy(f.session);
   return failed;
 }
+
+static void on_parsed(void *context, const char *type, const char *json,
+                      size_t length, const cJSON *root) {
+  fixture_t *f = context;
+  const cJSON *response = get(get(root, "event"), "response");
+  if (equals(root, "type", type) && equals(response, "id", "r"))
+    f->parsed_length = length;
+  on_event(context, type, json, length);
+}
+
+static int test_large_event(void) {
+  int failed = 0;
+  fixture_t f = {0};
+  cJSON_Hooks hooks = {count_malloc, count_free};
+  allocations = 0;
+  cJSON_InitHooks(&hooks);
+  CHECK(!make_waiting(&f));
+  CHECK(receive(&f, started) == LIVE_OK);
+  // A delegated web search can return far more text than the signaling limit.
+  const char prefix[] =
+      "{\"type\":\"response.event\",\"event\":{\"type\":\"response.completed\","
+      "\"response\":{\"id\":\"r\",\"output_text\":\"";
+  const char suffix[] = "\"}}}";
+  const size_t size = 40000;
+  memset(buffer, 'x', size);
+  memcpy(buffer, prefix, strlen(prefix));
+  memcpy(buffer + size - strlen(suffix), suffix, strlen(suffix));
+  const size_t idle = allocations;
+  CHECK(live_session_receive(f.session, buffer, size) == LIVE_OK);
+  CHECK(f.events == 2 && !strcmp(f.type, "response.event"));
+  // Raw callbacks can parse the event again without a second live tree.
+  CHECK(f.event_allocations == idle && allocations == idle);
+  f.check_reentry = true;
+  CHECK(live_session_receive_cjson(f.session, buffer, size, on_parsed) ==
+        LIVE_OK);
+  CHECK(f.events == 3 && f.parsed_length == size);
+  CHECK(f.event_allocations > idle && allocations == idle);
+  CHECK(f.reentry == LIVE_BUSY && f.destroy_reentry == LIVE_BUSY);
+  CHECK(live_session_state(f.session) == LIVE_ACTIVE);
+  // The larger limit covers events only, not signaling or outgoing items.
+  live_session_destroy(f.session);
+  f = (fixture_t){0};
+  live_config_t config = {.model = "fixture-model",
+                          .responses_model = "fixture-responses",
+                          .send = send_message,
+                          .context = &f};
+  CHECK(live_session_create(&config, &f.session) == LIVE_OK);
+  CHECK(live_session_offer(f.session, offer_sdp, buffer, sizeof(buffer)) ==
+        LIVE_OK);
+  memset(buffer, ' ', LIVE_MAX_JSON_BYTES + 1);
+  memcpy(buffer, answer, strlen(answer));
+  CHECK(live_session_answer(f.session, 201, buffer, LIVE_MAX_JSON_BYTES + 1,
+                            sdp_buffer,
+                            sizeof(sdp_buffer)) == LIVE_LIMIT_EXCEEDED);
+  CHECK(live_session_answer(f.session, 201, buffer, LIVE_MAX_JSON_BYTES,
+                            sdp_buffer, sizeof(sdp_buffer)) == LIVE_OK);
+  CHECK(receive(&f, started) == LIVE_OK);
+  memcpy(buffer, started, strlen(started));
+  memset(buffer + strlen(started), ' ',
+         LIVE_MAX_JSON_BYTES + 1 - strlen(started));
+  CHECK(live_session_response_item(
+            f.session, buffer, LIVE_MAX_JSON_BYTES + 1) == LIVE_LIMIT_EXCEEDED);
+  CHECK(f.sends == 0);
+cleanup:
+  live_session_destroy(f.session);
+  cJSON_InitHooks(NULL);
+  return failed;
+}
+
+#ifndef ESP_PLATFORM
+// Exercise dense and allocation-failure fixtures on the sanitized host.
+static int test_event_budget(void) {
+  int failed = 0;
+  fixture_t f = {0};
+  cJSON_Hooks hooks = {count_malloc, count_free};
+  allocations = attempts = fail_at = 0;
+  cJSON_InitHooks(&hooks);
+  CHECK(!make_waiting(&f));
+  const size_t idle = allocations;
+  // Verify cleanup after failure at every cJSON allocation, before any
+  // session transition. The same session must still accept a valid retry.
+  attempts = 0;
+  CHECK(receive(&f, started) == LIVE_OK);
+  const size_t total = attempts;
+  CHECK(total > 0 && allocations == idle);
+  live_session_destroy(f.session);
+  f = (fixture_t){0};
+  CHECK(!make_waiting(&f));
+  for (fail_at = 1; fail_at <= total; ++fail_at) {
+    attempts = 0;
+    CHECK(live_session_receive_cjson(f.session, started, strlen(started),
+                                     on_parsed) != LIVE_OK);
+    CHECK(f.events == 0 && allocations == idle);
+    CHECK(live_session_state(f.session) == LIVE_WAITING);
+  }
+  fail_at = 0;
+  CHECK(receive(&f, started) == LIVE_OK);
+
+  // Six values before the zeros. Escaped quotes, brackets, commas and
+  // whitespace inside strings must not count as structural delimiters.
+  const char prefix[] =
+      "{ \"type\":\"future\",\"data\":[ {}, [ ], \"a\\\",][,{\", ";
+  size_t n = strlen(prefix);
+  memcpy(buffer, prefix, n);
+  for (size_t i = 6; i < LIVE_MAX_EVENT_VALUES; ++i) {
+    buffer[n++] = '0';
+    buffer[n++] = ',';
+  }
+  memcpy(buffer + n - 1, "]}", 2);
+  CHECK(live_session_receive(f.session, buffer, n + 1) == LIVE_OK);
+  CHECK(f.events == 2 && allocations == idle);
+  memcpy(buffer + n - 1, ",0]}", 4);
+  attempts = 0;
+  CHECK(live_session_receive(f.session, buffer, n + 3) == LIVE_LIMIT_EXCEEDED);
+  CHECK(!attempts && f.events == 2 && allocations == idle);
+
+  // A full-size delegated response with many nested annotations.
+  const char head[] = "{\"type\":\"response.event\",\"event\":{\"response\":"
+                      "{\"id\":\"r\",\"annotations\":[";
+  const char citation[] =
+      "{\"type\":\"url_citation\",\"url\":\"https://example.org/\","
+      "\"title\":\"Example\",\"start_index\":0,\"end_index\":7},";
+  const char tail[] = "],\"output_text\":\"";
+  const char end[] = "\"}}}";
+  n = strlen(head);
+  memcpy(buffer, head, n);
+  const size_t citations = 512;
+  CHECK(n + citations * strlen(citation) + strlen(tail) + strlen(end) <
+        LIVE_MAX_EVENT_BYTES);
+  for (size_t i = 0; i < citations; ++i) {
+    memcpy(buffer + n, citation, strlen(citation));
+    n += strlen(citation);
+  }
+  --n;
+  memcpy(buffer + n, tail, strlen(tail));
+  n += strlen(tail);
+  memset(buffer + n, ',', LIVE_MAX_EVENT_BYTES - n);
+  memcpy(buffer + LIVE_MAX_EVENT_BYTES - strlen(end), end, strlen(end));
+  CHECK(live_session_receive_cjson(f.session, buffer, LIVE_MAX_EVENT_BYTES,
+                                   on_parsed) == LIVE_OK);
+  CHECK(f.events == 3 && f.parsed_length == LIVE_MAX_EVENT_BYTES);
+  CHECK(allocations == idle && live_session_state(f.session) == LIVE_ACTIVE);
+  CHECK(live_session_receive_cjson(f.session, buffer, sizeof(buffer),
+                                   on_parsed) == LIVE_LIMIT_EXCEEDED);
+  CHECK(f.events == 3 && allocations == idle);
+cleanup:
+  fail_at = 0;
+  live_session_destroy(f.session);
+  cJSON_InitHooks(NULL);
+  return failed || allocations != 0;
+}
+#endif
 
 static int test_send_failure_and_disconnect(void) {
   int failed = 0;
@@ -638,6 +808,10 @@ int live_run_tests(bool verbose) {
       {"forward compatible events", test_forward_compatible_events},
       {"invalid messages", test_invalid_messages},
       {"resource bounds", test_resource_bounds},
+      {"large event", test_large_event},
+#ifndef ESP_PLATFORM
+      {"event budget", test_event_budget},
+#endif
       {"send failure and disconnect", test_send_failure_and_disconnect},
       {"server initiated close", test_server_initiated_close},
       {"callback reentry", test_callback_reentry},

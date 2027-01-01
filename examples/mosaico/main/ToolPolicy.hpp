@@ -1,4 +1,5 @@
 #pragma once
+#include "SessionInput.hpp"
 #include "cJSON.h"
 #include <cmath>
 #include <cstdint>
@@ -9,6 +10,7 @@ class ButtonEdge {
   bool initialized_ = false, candidate_ = false, stable_ = false,
        armed_ = false;
   int64_t changed_ = 0;
+  live_input::PressIntent intent_;
 
 public:
   bool update(bool down, int64_t now) {
@@ -29,6 +31,14 @@ public:
     if (down)
       armed_ = false;
     return pressed;
+  }
+  // Remember the action at the first down sample, before the debounce delay.
+  live_input::Action update_session(bool down, int64_t now,
+                                    live_input::Action current) {
+    if (down && !candidate_)
+      intent_.press(current);
+    return update(down, now) ? intent_.click(current)
+                             : live_input::Action::None;
   }
 };
 

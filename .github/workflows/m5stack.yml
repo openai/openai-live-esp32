@@ -8,16 +8,6 @@ on:
 permissions:
   contents: read
 jobs:
-  cinema-tools:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Test local pack preparation and verified USB copying
-        run: |
-          python3 -m venv /tmp/cinema-tools
-          /tmp/cinema-tools/bin/pip install -r tools/cinema-requirements.txt
-          /tmp/cinema-tools/bin/python -m unittest discover -s tests -p 'test_cinema*.py'
   build:
     strategy:
       fail-fast: false
@@ -66,12 +56,3 @@ jobs:
           actual = canonical(yaml.safe_load((Path('examples') / os.environ['BOARD'] / 'dependencies.lock').read_text()))
           assert actual == expected, 'Component versions, hashes, sources, or dependency graph drifted'
           PY
-      - name: Shared protocol, UI, timing, and board PCM regression tests
-        shell: bash
-        run: |
-          . "$IDF_PATH/export.sh"
-          cmake -S . -B build-host -G Ninja -DCMAKE_BUILD_TYPE=Debug
-          cmake --build build-host
-          ctest --test-dir build-host --output-on-failure
-          python -m pip install --disable-pip-version-check -r tools/cinema-requirements.txt
-          python -m unittest discover -s tests -p 'test_*.py'
